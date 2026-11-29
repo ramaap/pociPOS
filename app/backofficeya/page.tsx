@@ -4114,6 +4114,77 @@ export default function AdminDashboardPage() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Performa Extra Penjualan & Insentif Gaji Karyawan (Rp 1.500 / cup di atas target harian) */}
+                  <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                      <div>
+                        <h4 className="font-black text-sm text-slate-900 flex items-center gap-2">
+                          <Target className="w-4 h-4 text-emerald-700" />
+                          Performa Extra Penjualan &amp; Insentif Gaji Karyawan
+                        </h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Hanya menghitung cup terjual berbayar (tidak termasuk cup promo/gratis) setelah melampaui target harian kedai (Rp 1.500 / cup extra).
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-right">
+                          <span className="text-[10px] font-bold text-emerald-700 block uppercase">Total Extra Cup</span>
+                          <span className="text-sm font-black font-mono text-emerald-900">
+                            +{(financeData?.employeePerformance?.totalExtraCups || 0).toLocaleString("id-ID")} cup
+                          </span>
+                        </div>
+                        <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-right">
+                          <span className="text-[10px] font-bold text-amber-800 block uppercase">Total Insentif</span>
+                          <span className="text-sm font-black font-mono text-amber-950">
+                            {formatRupiah(financeData?.employeePerformance?.totalIncentiveRp || 0)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {(!financeData?.employeePerformance?.dailyBreakdown || financeData.employeePerformance.dailyBreakdown.length === 0) ? (
+                      <p className="text-xs text-slate-400 italic py-4 text-center">Belum ada data penjualan harian pada periode ini.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                            <tr>
+                              <th className="py-2 px-3">Tanggal</th>
+                              <th className="py-2 px-3">Kedai</th>
+                              <th className="py-2 px-3 text-right">Target/Hari</th>
+                              <th className="py-2 px-3 text-right">Cup Berbayar</th>
+                              <th className="py-2 px-3 text-right">Extra Cup</th>
+                              <th className="py-2 px-3 text-right">Insentif (Rp 1.500)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {financeData.employeePerformance.dailyBreakdown.slice(0, 31).map((d: any, idx: number) => (
+                              <tr key={`${d.outletId}-${d.date}-${idx}`} className="hover:bg-slate-50/80">
+                                <td className="py-2 px-3 font-mono font-bold text-slate-700">{d.date}</td>
+                                <td className="py-2 px-3 font-semibold text-slate-800">{d.outletName}</td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-500">{d.dailyTarget} cup</td>
+                                <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                                  {d.paidCups} cup
+                                  {d.freeCups > 0 && <span className="text-[10px] text-amber-600 ml-1">(+{d.freeCups} gratis)</span>}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black">
+                                  {d.extraCups > 0 ? (
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">+{d.extraCups} cup</span>
+                                  ) : (
+                                    <span className="text-slate-400">0</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black text-amber-800">
+                                  {formatRupiah(d.incentiveRp)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -4887,6 +4958,77 @@ export default function AdminDashboardPage() {
                         </div>
                       </div>
                     </div>
+                  </div>
+
+                  {/* Performa Extra Penjualan & Insentif Gaji Karyawan (Rp 1.500 / cup di atas target harian) */}
+                  <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                      <div>
+                        <h4 className="font-black text-sm text-slate-900 flex items-center gap-2">
+                          <Target className="w-4 h-4 text-emerald-700" />
+                          Performa Extra Penjualan &amp; Insentif Gaji Karyawan
+                        </h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Hanya menghitung cup terjual berbayar (tidak termasuk cup promo/gratis) setelah melampaui target harian kedai (Rp 1.500 / cup extra).
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-right">
+                          <span className="text-[10px] font-bold text-emerald-700 block uppercase">Total Extra Cup</span>
+                          <span className="text-sm font-black font-mono text-emerald-900">
+                            +{(financeData?.employeePerformance?.totalExtraCups || 0).toLocaleString("id-ID")} cup
+                          </span>
+                        </div>
+                        <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-right">
+                          <span className="text-[10px] font-bold text-amber-800 block uppercase">Total Insentif</span>
+                          <span className="text-sm font-black font-mono text-amber-950">
+                            {formatRupiah(financeData?.employeePerformance?.totalIncentiveRp || 0)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {(!financeData?.employeePerformance?.dailyBreakdown || financeData.employeePerformance.dailyBreakdown.length === 0) ? (
+                      <p className="text-xs text-slate-400 italic py-4 text-center">Belum ada data penjualan harian pada periode ini.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                            <tr>
+                              <th className="py-2 px-3">Tanggal</th>
+                              <th className="py-2 px-3">Kedai</th>
+                              <th className="py-2 px-3 text-right">Target/Hari</th>
+                              <th className="py-2 px-3 text-right">Cup Berbayar</th>
+                              <th className="py-2 px-3 text-right">Extra Cup</th>
+                              <th className="py-2 px-3 text-right">Insentif (Rp 1.500)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {financeData.employeePerformance.dailyBreakdown.slice(0, 31).map((d: any, idx: number) => (
+                              <tr key={`${d.outletId}-${d.date}-${idx}`} className="hover:bg-slate-50/80">
+                                <td className="py-2 px-3 font-mono font-bold text-slate-700">{d.date}</td>
+                                <td className="py-2 px-3 font-semibold text-slate-800">{d.outletName}</td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-500">{d.dailyTarget} cup</td>
+                                <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                                  {d.paidCups} cup
+                                  {d.freeCups > 0 && <span className="text-[10px] text-amber-600 ml-1">(+{d.freeCups} gratis)</span>}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black">
+                                  {d.extraCups > 0 ? (
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">+{d.extraCups} cup</span>
+                                  ) : (
+                                    <span className="text-slate-400">0</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black text-amber-800">
+                                  {formatRupiah(d.incentiveRp)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
