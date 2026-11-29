@@ -10,9 +10,9 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "cup jumbo": 800, // Rp 800 / pcs (Cup 22 oz Poci)
   "kantong teh": 6000, // Rp 6.000 / kantong jumbo (32 cup)
   "gula cair": 14, // Rp 14 / ml (~Rp 697 / porsi 50ml)
-  "liquid tea premix": 12, // Rp 12 / ml (Rp 12.000 / liter)
-  "sachet extra creamy": 1000, // Rp 1.000 / sachet
-  "extra creamy foam": 1000,
+  "liquid tea premix": 3, // Rp 3 / ml (4 sachet Teh Jumbo @Rp 6.000 = Rp 24.000 / 8.000 ml)
+  "teh jasmine jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
+  "teh vanilla jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
 
   // 15 Varian Sachet Resmi Vendor Teh Poci (Sesuai Daftar Resmi Vendor)
   "poci mix apple 3g": 850,
@@ -407,6 +407,105 @@ export async function GET(req: Request) {
       }))
       .sort((a, b) => b.revenue - a.revenue);
 
+    // Performa & Insentif Karyawan:
+    // Cup berbayar (bukan promo/gratis & bukan topping) per hari per kedai di atas daily_cup_target -> Rp 1.500 / cup extra
+    const INCENTIVE_PER_EXTRA_CUP = 1500;
+    const dailyPerfMap = new Map<
+      string,
+      {
+        date: string;
+        outletId: string;
+        outletName: string;
+        outletCode: string;
+        dailyTarget: number;
+        paidCups: number;
+        freeCups: number;
+      }
+    >();
+
+    for (const tx of transactions) {
+      const dateKey = new Date(tx.created_at).toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+      const key = `${tx.outlet.id}__${dateKey}`;
+      if (!dailyPerfMap.has(key)) {
+        dailyPerfMap.set(key, {
+          date: dateKey,
+          outletId: tx.outlet.id,
+          outletName: tx.outlet.name,
+          outletCode: tx.outlet.code,
+          dailyTarget: tx.outlet.target_cups || 70,
+          paidCups: 0,
+          freeCups: 0,
+        });
+      }
+      const entry = dailyPerfMap.get(key)!;
+      for (const item of tx.items) {
+        const pName = item.product?.name || "";
+        if (pName.toLowerCase().includes("topping")) continue;
+        const qty = item.quantity || 0;
+        if (item.unit_price === 0 || item.unit_price === null) {
+          entry.freeCups += qty;
+        } else {
+          entry.paidCups += qty;
+        }
+      }
+    }
+
+    const dailyPerformance = Array.from(dailyPerfMap.values())
+      .map((d) => {
+        const extraCups = Math.max(0, d.paidCups - d.dailyTarget);
+        return {
+          ...d,
+          extraCups,
+          incentiveRp: extraCups * INCENTIVE_PER_EXTRA_CUP,
+        };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    const outletPerfSummaryMap = new Map<
+      string,
+      {
+        outletId: string;
+        outletName: string;
+        outletCode: string;
+        dailyTarget: number;
+        daysActive: number;
+        daysExceeded: number;
+        totalPaidCups: number;
+        totalExtraCups: number;
+        totalIncentiveRp: number;
+      }
+    >();
+
+    for (const d of dailyPerformance) {
+      if (!outletPerfSummaryMap.has(d.outletId)) {
+        outletPerfSummaryMap.set(d.outletId, {
+          outletId: d.outletId,
+          outletName: d.outletName,
+          outletCode: d.outletCode,
+          dailyTarget: d.dailyTarget,
+          daysActive: 0,
+          daysExceeded: 0,
+          totalPaidCups: 0,
+          totalExtraCups: 0,
+          totalIncentiveRp: 0,
+        });
+      }
+      const sum = outletPerfSummaryMap.get(d.outletId)!;
+      sum.daysActive += 1;
+      if (d.extraCups > 0) sum.daysExceeded += 1;
+      sum.totalPaidCups += d.paidCups;
+      sum.totalExtraCups += d.extraCups;
+      sum.totalIncentiveRp += d.incentiveRp;
+    }
+
+    const employeePerformance = {
+      incentivePerCup: INCENTIVE_PER_EXTRA_CUP,
+      totalExtraCups: dailyPerformance.reduce((s, d) => s + d.extraCups, 0),
+      totalIncentiveRp: dailyPerformance.reduce((s, d) => s + d.incentiveRp, 0),
+      outletSummary: Array.from(outletPerfSummaryMap.values()),
+      dailyBreakdown: dailyPerformance,
+    };
+
     // Format Transaksi Ringkas untuk Tabel Audit
     const recentTransactions = transactions.slice(0, 100).map((tx) => {
       const freeItemCount = tx.items
@@ -761,6 +860,7 @@ export async function GET(req: Request) {
       expenses: expensesList,
       productSales,
       outletSales,
+      employeePerformance,
       transactions: recentTransactions,
       filter: {
         outletId,

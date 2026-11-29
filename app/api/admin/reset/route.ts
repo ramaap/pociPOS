@@ -90,7 +90,6 @@ export async function POST(req: Request) {
       const cupJumbo = await prisma.rawMaterial.create({ data: { name: "Cup Jumbo", unit: "pcs" } });
       const kantongTeh = await prisma.rawMaterial.create({ data: { name: "Kantong Teh", unit: "pcs" } });
       const gulaCair = await prisma.rawMaterial.create({ data: { name: "Gula Cair", unit: "ml" } });
-      const rawCreamyTopping = await prisma.rawMaterial.create({ data: { name: "Sachet Extra Creamy", unit: "sachet" } });
 
       // 15 Varian Sachet Resmi Vendor Teh Poci
       const rawThai = await prisma.rawMaterial.create({ data: { name: "Poci Mix Thai Tea 12g", unit: "sachet" } });
@@ -114,7 +113,6 @@ export async function POST(req: Request) {
         { mat: cupJumbo, stockOut1: 250, stockOut2: 200 },
         { mat: kantongTeh, stockOut1: 50, stockOut2: 40 },
         { mat: gulaCair, stockOut1: 5000, stockOut2: 5000 },
-        { mat: rawCreamyTopping, stockOut1: 50, stockOut2: 50 },
         { mat: rawThai, stockOut1: 50, stockOut2: 50 },
         { mat: rawCappuccino, stockOut1: 50, stockOut2: 50 },
         { mat: rawLemonHoney, stockOut1: 50, stockOut2: 50 },
@@ -282,14 +280,6 @@ export async function POST(req: Request) {
         await prisma.bOM_Recipe.createMany({ data: bomJumboData });
         createdProducts.push(prodJumbo);
       }
-
-      const topping = await prisma.product.create({
-        data: { name: "Extra Creamy Topping", price: 3000, category: "topping", active_status: true },
-      });
-      await prisma.bOM_Recipe.create({
-        data: { product_id: topping.id, raw_material_id: rawCreamyTopping.id, quantity: 1 },
-      });
-      createdProducts.push(topping);
 
       for (const p of createdProducts) {
         await prisma.outletProduct.create({

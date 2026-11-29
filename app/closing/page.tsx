@@ -16,7 +16,10 @@ export default function ShiftClosingPage() {
 
   const [actualCupReg, setActualCupReg] = useState<string>("");
   const [actualCupJumbo, setActualCupJumbo] = useState<string>("");
-  const [actualLiquidMl, setActualLiquidMl] = useState<string>("");
+  const [actualJasmineMl, setActualJasmineMl] = useState<string>("");
+  const [actualVanillaMl, setActualVanillaMl] = useState<string>("");
+  const [actualJasmineSachet, setActualJasmineSachet] = useState<string>("");
+  const [actualVanillaSachet, setActualVanillaSachet] = useState<string>("");
   const [actualSugarMl, setActualSugarMl] = useState<string>("");
   const [actualCash, setActualCash] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
@@ -93,24 +96,34 @@ export default function ShiftClosingPage() {
     if (
       actualCupReg === "" ||
       actualCupJumbo === "" ||
-      actualLiquidMl === "" ||
+      actualJasmineMl === "" ||
+      actualVanillaMl === "" ||
+      actualJasmineSachet === "" ||
+      actualVanillaSachet === "" ||
       actualSugarMl === "" ||
       actualCash === ""
     ) {
-      setErrorMessage("Mohon lengkapi semua isian hitungan fisik (termasuk uang cash di laci) sebelum submit.");
+      setErrorMessage("Mohon lengkapi semua isian hitungan fisik (termasuk biang teh, sachet jumbo, dan uang cash) sebelum submit.");
       return;
     }
 
     const regNum = parseInt(actualCupReg, 10);
     const jumboNum = parseInt(actualCupJumbo, 10);
-    const liquidNum = parseFloat(actualLiquidMl);
+    const jasmineMlNum = parseFloat(actualJasmineMl);
+    const vanillaMlNum = parseFloat(actualVanillaMl);
+    const jasmineSachetNum = parseFloat(actualJasmineSachet);
+    const vanillaSachetNum = parseFloat(actualVanillaSachet);
+    const liquidNum = jasmineMlNum + vanillaMlNum;
     const sugarNum = parseFloat(actualSugarMl);
     const cashNum = parseFloat(actualCash);
 
     if (
       isNaN(regNum) || regNum < 0 ||
       isNaN(jumboNum) || jumboNum < 0 ||
-      isNaN(liquidNum) || liquidNum < 0 ||
+      isNaN(jasmineMlNum) || jasmineMlNum < 0 ||
+      isNaN(vanillaMlNum) || vanillaMlNum < 0 ||
+      isNaN(jasmineSachetNum) || jasmineSachetNum < 0 ||
+      isNaN(vanillaSachetNum) || vanillaSachetNum < 0 ||
       isNaN(sugarNum) || sugarNum < 0 ||
       isNaN(cashNum) || cashNum < 0
     ) {
@@ -129,6 +142,10 @@ export default function ShiftClosingPage() {
           actual_cup_reg: regNum,
           actual_cup_jumbo: jumboNum,
           actual_liquid_ml: liquidNum,
+          actual_jasmine_ml: jasmineMlNum,
+          actual_vanilla_ml: vanillaMlNum,
+          actual_jasmine_sachet: jasmineSachetNum,
+          actual_vanilla_sachet: vanillaSachetNum,
           actual_sugar_ml: sugarNum,
           actual_cash: cashNum,
           notes: notes.trim(),
@@ -343,42 +360,119 @@ export default function ShiftClosingPage() {
                 </div>
               </div>
 
-              {/* Field 3: Kantong Teh */}
-              <div>
-                <label
-                  htmlFor="liquid-ml"
-                  className="block text-sm font-semibold text-slate-800 mb-1"
-                >
-                  3. Sisa Kantong Teh <span className="text-amber-600 font-bold">(pcs)</span>
-                </label>
-                <p className="text-xs text-slate-500 mb-2">
-                  Hitung fisik sisa persediaan kantong teh di booth / kedai.
-                </p>
-                <div className="relative">
-                  <input
-                    id="liquid-ml"
-                    type="number"
-                    min="0"
-                    step="1"
-                    placeholder="Contoh: 28 (pcs kantong teh)"
-                    value={actualLiquidMl}
-                    onChange={(e) => setActualLiquidMl(e.target.value)}
-                    required
-                    className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-lg font-mono font-medium text-slate-900"
-                  />
-                  <span className="absolute right-4 top-3.5 text-xs font-semibold text-slate-400 uppercase">
-                    Pcs
-                  </span>
+              {/* Field 3: Sisa Biang Teh Jasmine & Vanilla (ml) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="jasmine-ml"
+                    className="block text-sm font-semibold text-slate-800 mb-1"
+                  >
+                    3. Sisa Biang Teh Jasmine <span className="text-emerald-600 font-bold">(ml)</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="jasmine-ml"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Contoh: 2500"
+                      value={actualJasmineMl}
+                      onChange={(e) => setActualJasmineMl(e.target.value)}
+                      required
+                      className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-lg font-mono font-medium text-slate-900"
+                    />
+                    <span className="absolute right-4 top-3.5 text-xs font-semibold text-slate-400 uppercase">
+                      ml
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="vanilla-ml"
+                    className="block text-sm font-semibold text-slate-800 mb-1"
+                  >
+                    4. Sisa Biang Teh Vanilla <span className="text-amber-600 font-bold">(ml)</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="vanilla-ml"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Contoh: 1800"
+                      value={actualVanillaMl}
+                      onChange={(e) => setActualVanillaMl(e.target.value)}
+                      required
+                      className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500 text-lg font-mono font-medium text-slate-900"
+                    />
+                    <span className="absolute right-4 top-3.5 text-xs font-semibold text-slate-400 uppercase">
+                      ml
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* Field 4: Sisa Gula Cair (ml) */}
+              {/* Field 4: Sisa Sachet Teh Jasmine & Vanilla Jumbo */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="jasmine-sachet"
+                    className="block text-sm font-semibold text-slate-800 mb-1"
+                  >
+                    5. Sisa Sachet Teh Jasmine Jumbo <span className="text-emerald-600 font-bold">(sachet)</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="jasmine-sachet"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Contoh: 6"
+                      value={actualJasmineSachet}
+                      onChange={(e) => setActualJasmineSachet(e.target.value)}
+                      required
+                      className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-lg font-mono font-medium text-slate-900"
+                    />
+                    <span className="absolute right-4 top-3.5 text-xs font-semibold text-slate-400 uppercase">
+                      Sachet
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="vanilla-sachet"
+                    className="block text-sm font-semibold text-slate-800 mb-1"
+                  >
+                    6. Sisa Sachet Teh Vanilla Jumbo <span className="text-amber-600 font-bold">(sachet)</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="vanilla-sachet"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Contoh: 4"
+                      value={actualVanillaSachet}
+                      onChange={(e) => setActualVanillaSachet(e.target.value)}
+                      required
+                      className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500 text-lg font-mono font-medium text-slate-900"
+                    />
+                    <span className="absolute right-4 top-3.5 text-xs font-semibold text-slate-400 uppercase">
+                      Sachet
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Field 7: Sisa Gula Cair (ml) */}
               <div>
                 <label
                   htmlFor="sugar-ml"
                   className="block text-sm font-semibold text-slate-800 mb-1"
                 >
-                  4. Sisa Gula Cair <span className="text-amber-600 font-bold">(ml)</span>
+                  7. Sisa Gula Cair <span className="text-amber-600 font-bold">(ml)</span>
                 </label>
                 <p className="text-xs text-slate-500 mb-2">
                   Hitung fisik sisa persediaan sirup gula cair di kedai (contoh: 3850 ml).
@@ -407,7 +501,7 @@ export default function ShiftClosingPage() {
                   htmlFor="cash-drawer"
                   className="block text-sm font-semibold text-slate-800 mb-1"
                 >
-                  5. Total Uang Cash Fisik di Laci Kasir <span className="text-teal-700 font-bold">(Rp)</span>
+                  8. Total Uang Cash Fisik di Laci Kasir <span className="text-teal-700 font-bold">(Rp)</span>
                 </label>
                 <p className="text-xs text-slate-500 mb-2">
                   Hitung seluruh uang kertas &amp; koin fisik di laci kasir saat tutup shift (termasuk modal kas awal).

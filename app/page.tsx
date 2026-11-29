@@ -228,6 +228,7 @@ export default function PosTerminalPage() {
   const [autoPrintReceipt, setAutoPrintReceipt] = useState<boolean>(false);
   const [autoCloseSeconds, setAutoCloseSeconds] = useState<number | null>(null);
   const [isTimerPaused, setIsTimerPaused] = useState<boolean>(false);
+  const [orderPrepOverlayReceipt, setOrderPrepOverlayReceipt] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
     setIsPantunCollapsed(localStorage.getItem("poci_pantun_collapsed") === "true");
@@ -307,9 +308,42 @@ export default function PosTerminalPage() {
     }
   };
 
-  // Handler isi ulang / reset batch seduhan (default 8.000 ml = 8 Liter)
-  const handleRefillBrewBatch = (amount = 8000) => {
+  const [brewTeaType, setBrewTeaType] = useState<"jasmine" | "vanilla">("jasmine");
+  const [isBrewingTea, setIsBrewingTea] = useState<boolean>(false);
+
+  // Handler isi ulang / reset batch seduhan (default 8.000 ml = 8 Liter -> potong 4 sachet Teh Jumbo)
+  const handleRefillBrewBatch = async (amount = 8000, addedBrewMl?: number) => {
     const val = Math.max(0, amount);
+    let deductInfo = "";
+
+    if (addedBrewMl && addedBrewMl > 0 && selectedOutletId) {
+      setIsBrewingTea(true);
+      try {
+        const res = await fetch("/api/tea-brew", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            outletId: selectedOutletId,
+            teaType: brewTeaType,
+            brewMl: addedBrewMl,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setRawMaterials((prev) =>
+            prev.map((m) =>
+              m.id === data.rawMaterialId ? { ...m, current_stock: data.remainingSachets } : m
+            )
+          );
+          deductInfo = ` (Potong -${data.sachetsDeducted} sachet ${data.rawMaterialName}, sisa: ${data.remainingSachets} sachet)`;
+        }
+      } catch (err) {
+        console.error("Gagal memotong stok sachet teh:", err);
+      } finally {
+        setIsBrewingTea(false);
+      }
+    }
+
     setBrewLiquidMl(val);
     setCustomBrewInput(String(val));
     if (selectedOutletId) {
@@ -318,21 +352,21 @@ export default function PosTerminalPage() {
     setIsBrewAlertDismissed(false);
     setIsBrewModalOpen(false);
     setBrewSuccessToast(
-      `✅ Dispenser teh berhasil diisi ulang: ${(val / 1000).toFixed(1)}L (${val.toLocaleString("id-ID")} ml) siap disajikan!`
+      `✅ Dispenser teh berhasil diisi ulang: ${(val / 1000).toFixed(1)}L (${val.toLocaleString("id-ID")} ml) siap disajikan!${deductInfo}`
     );
-    setTimeout(() => setBrewSuccessToast(null), 4500);
+    setTimeout(() => setBrewSuccessToast(null), 5000);
   };
 
   // ================= RE-BREWING & STOK GULA CAIR (SIMPLE SYRUP) STATE =================
   const [isSugarAlertDismissed, setIsSugarAlertDismissed] = useState<boolean>(false);
   const [isSugarModalOpen, setIsSugarModalOpen] = useState<boolean>(false);
-  const [customSugarInput, setCustomSugarInput] = useState<string>("1600");
+  const [customSugarInput, setCustomSugarInput] = useState<string>("1000");
   const [sugarSuccessToast, setSugarSuccessToast] = useState<string | null>(null);
   const [isSugarRefilling, setIsSugarRefilling] = useState<boolean>(false);
 
-  // Modal Konfirmasi Masak Gula (+1.6L dsb) & Audit Log
+  // Modal Konfirmasi Masak Gula (+1L dsb) & Audit Log
   const [isSugarConfirmModalOpen, setIsSugarConfirmModalOpen] = useState<boolean>(false);
-  const [sugarRefillPendingAmount, setSugarRefillPendingAmount] = useState<number>(1600);
+  const [sugarRefillPendingAmount, setSugarRefillPendingAmount] = useState<number>(1000);
   const [sugarRefillNotes, setSugarRefillNotes] = useState<string>("");
 
   const promptSugarRefillConfirm = (amount: number) => {
@@ -381,7 +415,7 @@ export default function PosTerminalPage() {
     setOutletPinInput("");
   };
 
-  const handleRefillSugarBatch = async (amount = 1600, notes?: string) => {
+  const handleRefillSugarBatch = async (amount = 1000, notes?: string) => {
     if (!selectedOutletId) return;
     setIsSugarRefilling(true);
     try {
@@ -569,6 +603,8 @@ export default function PosTerminalPage() {
   const [openingCashFloat, setOpeningCashFloat] = useState<number>(0);
   const [openingStockValues, setOpeningStockValues] = useState<Record<string, number>>({});
   const [openingAddedSugarMl, setOpeningAddedSugarMl] = useState<number>(0);
+  const [openingBroughtJasmineMl, setOpeningBroughtJasmineMl] = useState<number>(0);
+  const [openingBroughtVanillaMl, setOpeningBroughtVanillaMl] = useState<number>(0);
   const [openingLoading, setOpeningLoading] = useState<boolean>(false);
   const [openingMessage, setOpeningMessage] = useState<string | null>(null);
 
@@ -577,9 +613,13 @@ export default function PosTerminalPage() {
     const currentOutlet = outlets.find((o) => o.id === activeId);
     setOpeningCashFloat(currentOutlet?.initial_cash || 0);
     setOpeningAddedSugarMl(0);
+    setOpeningBroughtJasmineMl(0);
+    setOpeningBroughtVanillaMl(0);
 
     const initialStocks: Record<string, number> = {};
     rawMaterials.forEach((rm) => {
+      const lower = rm.name.toLowerCase();
+      if (lower.includes("kantong teh") || lower.includes("krampul selasih")) return;
       initialStocks[rm.id] = rm.current_stock || 0;
     });
     setOpeningStockValues(initialStocks);
@@ -614,11 +654,21 @@ export default function PosTerminalPage() {
           cash_float: cashNum,
           stocks: stocksPayload,
           added_sugar_brought_ml: Number(openingAddedSugarMl) || 0,
+          added_jasmine_tea_ml: Number(openingBroughtJasmineMl) || 0,
+          added_vanilla_tea_ml: Number(openingBroughtVanillaMl) || 0,
         }),
       });
 
       const resJson = await res.json();
       if (res.ok) {
+        const extraTeaMl = (Number(openingBroughtJasmineMl) || 0) + (Number(openingBroughtVanillaMl) || 0);
+        if (extraTeaMl > 0) {
+          setBrewLiquidMl((prev) => {
+            const nextVal = prev + extraTeaMl;
+            localStorage.setItem("poci_brew_barrel_ml_" + selectedOutletId, String(nextVal));
+            return nextVal;
+          });
+        }
         setOpeningMessage("✅ " + resJson.message);
         loadData(selectedOutletId);
         try {
@@ -903,8 +953,6 @@ export default function PosTerminalPage() {
     >();
 
     for (const p of products) {
-      if (p.name === "Extra Creamy Topping") continue;
-
       const isReg = /\((reguler|regular)\)/i.test(p.name);
       const isJum = /\(jumbo\)/i.test(p.name);
 
@@ -976,11 +1024,6 @@ export default function PosTerminalPage() {
 
     return items;
   }, [products]);
-
-  const toppingProduct = useMemo(
-    () => products.find((p) => p.name === "Extra Creamy Topping"),
-    [products]
-  );
 
   const filteredFlavors = useMemo(() => {
     return groupedFlavors.filter((item) => {
@@ -1469,15 +1512,12 @@ export default function PosTerminalPage() {
       return;
     }
 
-    // Auto-normalize format input kode voucher kasir: "193654" -> "VCR-POC-193654", "POC-193654" -> "VCR-POC-193654"
-    if (/^\d{6}$/.test(code)) {
-      code = `VCR-POC-${code}`;
-    } else if (code.startsWith("POC-")) {
+    if (code.startsWith("POC-")) {
       code = `VCR-${code}`;
     }
 
-    // A. Penukaran Voucher Klaim Struk (Opsi C: Voucher Next Order, format: VCR-POC-XXXXX)
-    if (code.startsWith("VCR-")) {
+    // A. Penukaran Voucher Klaim Struk (format sederhana huruf & angka, atau legacy VCR-POC-XXXXX)
+    if (code.startsWith("VCR-") || /^[A-Z0-9]{5,12}$/.test(code)) {
       if (redeemedVoucherCode) {
         setPromoMessage({
           type: "error",
@@ -1607,13 +1647,18 @@ export default function PosTerminalPage() {
     setTimeout(() => setPromoMessage(null), 4000);
   };
 
+  const generateSimpleVoucherCode = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+  };
+
   // Toggle antara "Sajikan Fisik Sekarang" vs "Cetak Jadi Voucher di Struk" (Opsi C)
   const togglePromoVoucherMode = (cartId: string) => {
     setCart((prev) =>
       prev.map((item) => {
         if (item.id !== cartId) return item;
         const nextIsVoucher = !item.isPromoVoucher;
-        const code = item.voucherCode || `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`;
+        const code = item.voucherCode || generateSimpleVoucherCode();
         const expiry = item.voucherExpiresAt || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
         return {
           ...item,
@@ -1688,7 +1733,7 @@ export default function PosTerminalPage() {
           availableCupForBonus >= requiredCupForBonus;
 
         const isVoucherMode = !canServePhysically;
-        const voucherCode = existingPromoItem?.voucherCode || `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`;
+        const voucherCode = existingPromoItem?.voucherCode || generateSimpleVoucherCode();
         const voucherExpiresAt = existingPromoItem?.voucherExpiresAt || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
 
         if (!existingPromoItem) {
@@ -1752,7 +1797,7 @@ export default function PosTerminalPage() {
   }, 0);
 
   const totalCupsCount = cart.reduce(
-    (sum, item) => (item.product.name !== "Extra Creamy Topping" ? sum + item.quantity : sum),
+    (sum, item) => (!item.product.name.includes("Topping") ? sum + item.quantity : sum),
     0
   );
 
@@ -1786,7 +1831,7 @@ export default function PosTerminalPage() {
     const voucherCartItem = cart.find((i) => i.isPromoVoucher);
     const promoVoucherData = voucherCartItem
       ? {
-          code: voucherCartItem.voucherCode || `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`,
+          code: voucherCartItem.voucherCode || generateSimpleVoucherCode(),
           title: "Gratis 1 Teh Poci Ori Jumbo",
           validUntil: voucherCartItem.voucherExpiresAt
             ? new Date(voucherCartItem.voucherExpiresAt).toLocaleDateString("id-ID")
@@ -2257,6 +2302,9 @@ export default function PosTerminalPage() {
   }, [checkoutSuccess, completedReceipt, autoPrintReceipt]);
 
   const handleFinishTransaction = () => {
+    if (completedReceipt) {
+      setOrderPrepOverlayReceipt(completedReceipt);
+    }
     setIsCheckoutModalOpen(false);
     setCheckoutSuccess(false);
     setCompletedReceipt(null);
@@ -2272,7 +2320,7 @@ export default function PosTerminalPage() {
     if (!item.isPromoFree) return null;
     if (item.isRedeemedVoucher) {
       return (
-        <div className="mt-1 p-1 bg-emerald-50 border border-emerald-300 rounded text-[9px] text-emerald-950 flex items-center justify-between gap-1">
+        <div className="mt-1.5 p-1.5 bg-emerald-50 border border-emerald-300 rounded-lg text-xs text-emerald-950 flex items-center justify-between gap-2">
           <span className="truncate">🎟️ Kode: <strong>{item.voucherCode}</strong></span>
           <span className="text-emerald-700 font-bold shrink-0">🥤 Disajikan Fisik</span>
         </div>
@@ -2280,12 +2328,12 @@ export default function PosTerminalPage() {
     }
     if (item.isPromoVoucher) {
       return (
-        <div className="mt-1 p-1 bg-amber-50 border border-amber-300 rounded text-[9px] text-amber-900 flex items-center justify-between gap-1">
+        <div className="mt-1.5 p-1.5 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 flex items-center justify-between gap-2">
           <span className="truncate">🎟️ Kode: <strong>{item.voucherCode}</strong> (Struk)</span>
           <button
             type="button"
             onClick={() => togglePromoVoucherMode(item.id)}
-            className="text-emerald-700 font-bold underline shrink-0 hover:text-emerald-900 cursor-pointer"
+            className="text-emerald-700 font-extrabold underline shrink-0 hover:text-emerald-900 cursor-pointer"
           >
             Sajikan Fisik?
           </button>
@@ -2293,12 +2341,12 @@ export default function PosTerminalPage() {
       );
     }
     return (
-      <div className="mt-1 flex items-center justify-between text-[9px] text-emerald-800 gap-2">
+      <div className="mt-1.5 flex items-center justify-between text-xs text-emerald-800 gap-2">
         <span>🥤 Disajikan fisik sekarang</span>
         <button
           type="button"
           onClick={() => togglePromoVoucherMode(item.id)}
-          className="text-amber-800 font-bold underline shrink-0 hover:text-amber-950 cursor-pointer"
+          className="text-amber-800 font-extrabold underline shrink-0 hover:text-amber-950 cursor-pointer"
         >
           Ubah Jadi Voucher?
         </button>
@@ -2883,14 +2931,14 @@ export default function PosTerminalPage() {
                   setIsExpenseModalOpen(true);
                   loadTodayExpenses();
                 }}
-                className="col-span-2 sm:col-span-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-lg text-xs font-bold border border-amber-300 flex items-center justify-between sm:justify-start gap-2 transition cursor-pointer shadow-2xs"
+                className="col-span-2 sm:col-span-1 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-lg text-xs sm:text-sm font-bold border border-amber-300 flex items-center justify-between sm:justify-start gap-2 transition cursor-pointer shadow-2xs"
                 title="Catat pengeluaran tunai booth (Es, Gas, Galon, dll)"
               >
                 <span className="flex items-center gap-1.5">
-                  <Receipt className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  <Receipt className="w-4 h-4 text-amber-700 shrink-0" />
                   <span>Kas Keluar: <strong>Rp {todayExpenseTotal.toLocaleString("id-ID")}</strong></span>
                 </span>
-                <span className="text-[10px] text-amber-700 underline font-semibold sm:hidden">+ Beban</span>
+                <span className="text-xs text-amber-800 underline font-extrabold sm:hidden">+ Beban</span>
               </button>
             </div>
           </div>
@@ -3165,10 +3213,10 @@ export default function PosTerminalPage() {
                 <button
                   type="button"
                   disabled={isSugarRefilling}
-                  onClick={() => promptSugarRefillConfirm(1600)}
+                  onClick={() => promptSugarRefillConfirm(1000)}
                   className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
                 >
-                  Selesai Masak (+1.6L)
+                  Selesai Masak (+1L)
                 </button>
                 <button
                   type="button"
@@ -3215,7 +3263,7 @@ export default function PosTerminalPage() {
                       Sisa cairan gula tinggal <strong>{Math.round(availableGulaStockMl)} ml</strong> (cukup untuk{" "}
                       <strong>~{gulaJumboCupsLeft} cup Jumbo</strong> @50ml atau{" "}
                       <strong>~{Math.floor(availableGulaStockMl / 40)} cup Reguler</strong> @40ml).
-                      Standar SOP Poci: Larutkan <strong>1 kg Gula Pasir + 1 Liter Air Panas</strong> (menghasilkan ~1.600 ml sirup kental).
+                      Standar SOP Poci: <strong>1 kg Gula Pasir</strong> menghasilkan <strong>1 Liter (1.000 ml) Gula Cair</strong>.
                     </p>
                   </div>
                 </div>
@@ -3225,12 +3273,12 @@ export default function PosTerminalPage() {
                   <button
                     type="button"
                     disabled={isSugarRefilling}
-                    onClick={() => promptSugarRefillConfirm(1600)}
+                    onClick={() => promptSugarRefillConfirm(1000)}
                     className="flex-1 sm:flex-initial px-3.5 py-2 bg-white hover:bg-amber-50 text-amber-950 rounded-xl text-xs font-black shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
-                    title="Klik jika batch gula baru sudah matang dan siap disajikan (+1.600 ml)"
+                    title="Klik jika batch gula baru sudah matang dan siap disajikan (+1.000 ml)"
                   >
                     <CheckCircle2 className="w-4 h-4 text-amber-600" />
-                    <span>{isSugarRefilling ? "Menyimpan..." : "Selesai Masak (+1.6L)"}</span>
+                    <span>{isSugarRefilling ? "Menyimpan..." : "Selesai Masak (+1L)"}</span>
                   </button>
 
                   <button
@@ -3393,9 +3441,9 @@ export default function PosTerminalPage() {
                         </div>
                       </div>
 
-                      {/* Judul Minuman (Ukuran Lebih Besar & Tebal) */}
+                      {/* Judul Minuman (Ukuran Lebih Besar & Tebal untuk Tablet) */}
                       <h3
-                        className="font-extrabold text-xs xs:text-sm sm:text-base text-slate-900 leading-snug line-clamp-2 min-h-[2.4rem] flex items-center mb-1"
+                        className="font-extrabold text-sm sm:text-base lg:text-lg text-slate-900 leading-snug line-clamp-2 min-h-[2.6rem] flex items-center mb-1"
                         title={baseName}
                       >
                         {baseName}
@@ -3619,8 +3667,8 @@ export default function PosTerminalPage() {
                       {/* Porsi Gula Segmented Toggle (Ultra Ringkas 1 Baris - termasuk bonus promo fisik) */}
                       {!item.product.name.includes("Topping") && !item.isPromoVoucher && (
                         <div className="pt-1.5 border-t border-slate-100">
-                          <div className="flex items-center justify-between text-[10px] mb-1">
-                            <span className="text-slate-500 font-bold">Porsi Gula:</span>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-slate-600 font-bold">Porsi Gula:</span>
                             {showStepper ? (
                               <button
                                 type="button"
@@ -3632,7 +3680,7 @@ export default function PosTerminalPage() {
                                   });
                                   setSingleSugarLevel(item.id, item.sugarLevel || "normal");
                                 }}
-                                className="text-[9.5px] text-slate-500 hover:text-slate-800 font-bold underline cursor-pointer"
+                                className="text-xs text-slate-600 hover:text-slate-800 font-extrabold underline cursor-pointer"
                               >
                                 Samakan Semua
                               </button>
@@ -3640,7 +3688,7 @@ export default function PosTerminalPage() {
                               <button
                                 type="button"
                                 onClick={() => setSplitSugarItemIds((prev) => new Set(prev).add(item.id))}
-                                className="text-[9.5px] text-emerald-700 hover:text-emerald-900 font-bold underline cursor-pointer"
+                                className="text-xs text-emerald-700 hover:text-emerald-900 font-extrabold underline cursor-pointer"
                               >
                                 + Bagi Porsi?
                               </button>
@@ -3849,12 +3897,12 @@ export default function PosTerminalPage() {
                   </div>
                 )
               ) : (
-                <div className="p-1.5 bg-emerald-50/80 border border-emerald-200/90 rounded-xl flex items-center justify-between text-[11px] text-emerald-950 font-bold">
+                <div className="p-2 bg-emerald-50/80 border border-emerald-200/90 rounded-xl flex items-center justify-between text-xs text-emerald-950 font-bold">
                   <span className="flex items-center gap-1.5 truncate">
                     <span className="text-sm">🎟️</span>
                     <span className="truncate">Punya Voucher Promo Struk / Diskon?</span>
                   </span>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[9px] font-black shrink-0">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-black shrink-0">
                     Klaim Gratis
                   </span>
                 </div>
@@ -3863,7 +3911,7 @@ export default function PosTerminalPage() {
               <div className="flex gap-1.5">
                 <input
                   type="text"
-                  placeholder="Kode Diskon / Voucher (cth: VCR-...)"
+                  placeholder="Kode Diskon / Voucher (cth: A7K9P2)"
                   value={promoCodeInput}
                   onChange={(e) => setPromoCodeInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -3872,18 +3920,18 @@ export default function PosTerminalPage() {
                       handleApplyPromoCode();
                     }
                   }}
-                  className="flex-1 px-2.5 py-1 text-[11px] border border-slate-300 rounded-lg uppercase font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
+                  className="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg uppercase font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
                 />
                 <button
                   type="button"
                   onClick={() => handleApplyPromoCode()}
-                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-[11px] font-bold transition shadow-xs cursor-pointer shrink-0"
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer shrink-0"
                 >
                   Terapkan
                 </button>
               </div>
               {promoMessage && (
-                <p className={`text-[10px] font-bold ${promoMessage.type === "success" ? "text-emerald-700" : "text-rose-600"}`}>
+                <p className={`text-xs font-bold ${promoMessage.type === "success" ? "text-emerald-700" : "text-rose-600"}`}>
                   {promoMessage.text}
                 </p>
               )}
@@ -4146,8 +4194,8 @@ export default function PosTerminalPage() {
                       {/* Baris 2: Pemilih Level Gula (termasuk bonus promo fisik) */}
                       {!item.product.name.includes("Topping") && !item.isPromoVoucher && (
                         <div className="pt-1.5 border-t border-slate-100">
-                          <div className="flex items-center justify-between text-[10px] mb-1">
-                            <span className="text-slate-500 font-bold">Porsi Gula:</span>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-slate-600 font-bold">Porsi Gula:</span>
                             {showStepper ? (
                               <button
                                 type="button"
@@ -4159,7 +4207,7 @@ export default function PosTerminalPage() {
                                   });
                                   setSingleSugarLevel(item.id, item.sugarLevel || "normal");
                                 }}
-                                className="text-[9.5px] text-slate-500 hover:text-slate-800 font-bold underline cursor-pointer"
+                                className="text-xs text-slate-600 hover:text-slate-800 font-extrabold underline cursor-pointer"
                               >
                                 Samakan Semua
                               </button>
@@ -4167,7 +4215,7 @@ export default function PosTerminalPage() {
                               <button
                                 type="button"
                                 onClick={() => setSplitSugarItemIds((prev) => new Set(prev).add(item.id))}
-                                className="text-[9.5px] text-emerald-700 hover:text-emerald-900 font-bold underline cursor-pointer"
+                                className="text-xs text-emerald-700 hover:text-emerald-900 font-extrabold underline cursor-pointer"
                               >
                                 + Bagi Porsi?
                               </button>
@@ -4318,7 +4366,7 @@ export default function PosTerminalPage() {
               <div className="flex gap-1.5">
                 <input
                   type="text"
-                  placeholder="Kode Diskon / Voucher (cth: VCR-...)"
+                  placeholder="Kode Diskon / Voucher (cth: A7K9P2)"
                   value={promoCodeInput}
                   onChange={(e) => setPromoCodeInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -4747,7 +4795,7 @@ export default function PosTerminalPage() {
                       </div>
 
                       <p className="text-xs text-slate-500 mt-3 font-medium">
-                        Tunjukkan QRIS ini kepada pelanggan di {currentOutletObj?.name}.
+                        Tunjukkan QRIS code untuk pembayaran, tunggu sampai customer memberikan bukti selesai transfer, FOTO bukti transfer dan akses button dibawah.
                       </p>
                     </div>
                   ) : (
@@ -4937,7 +4985,7 @@ export default function PosTerminalPage() {
                       ) : paymentMethod === "QRIS" ? (
                         <>
                           <CheckCircle2 className="w-5 h-5" />
-                          <span>Simulasi Pelanggan Sukses Scan QRIS</span>
+                          <span>Klik button ini SETELAH FOTO BUKTI TRANSFER</span>
                         </>
                       ) : rawCash === 0 ? (
                         <>
@@ -5339,7 +5387,12 @@ export default function PosTerminalPage() {
                 </div>
 
                 <div className="space-y-2">
-                  {rawMaterials.map((rm) => {
+                  {rawMaterials
+                    .filter((rm) => {
+                      const lower = rm.name.toLowerCase();
+                      return !lower.includes("kantong teh") && !lower.includes("krampul selasih");
+                    })
+                    .map((rm) => {
                     const currentVal = openingStockValues[rm.id] !== undefined
                       ? openingStockValues[rm.id]
                       : rm.current_stock || 0;
@@ -5383,6 +5436,85 @@ export default function PosTerminalPage() {
                       </div>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* BAGIAN 3: Tambahan Biang Teh yang Dibawa (Jasmine & Vanilla) */}
+              <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs sm:text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                    <span>🫖</span>
+                    <span>3. Tambahan Biang Teh yang Dibawa</span>
+                  </label>
+                  <span className="text-xs text-emerald-700 font-semibold">Opsional (ml)</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="bg-white p-3 rounded-xl border border-emerald-200 space-y-1.5">
+                    <label htmlFor="opening-jasmine-ml" className="text-xs font-bold text-slate-800 block">
+                      Biang Teh Jasmine (ml)
+                    </label>
+                    <input
+                      id="opening-jasmine-ml"
+                      name="openingBroughtJasmineMl"
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={openingBroughtJasmineMl}
+                      onChange={(e) => setOpeningBroughtJasmineMl(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      placeholder="0"
+                    />
+                    <div className="flex gap-1 flex-wrap">
+                      {[0, 1000, 2000, 4000, 8000].map((ml) => (
+                        <button
+                          key={`jas-${ml}`}
+                          type="button"
+                          onClick={() => setOpeningBroughtJasmineMl(ml)}
+                          className={`px-2 py-1 rounded text-xs font-bold border transition cursor-pointer ${
+                            openingBroughtJasmineMl === ml
+                              ? "bg-emerald-600 border-emerald-700 text-white"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-emerald-50"
+                          }`}
+                        >
+                          {ml === 0 ? "0" : `+${ml / 1000}L`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-3 rounded-xl border border-amber-200 space-y-1.5">
+                    <label htmlFor="opening-vanilla-ml" className="text-xs font-bold text-slate-800 block">
+                      Biang Teh Vanilla (ml)
+                    </label>
+                    <input
+                      id="opening-vanilla-ml"
+                      name="openingBroughtVanillaMl"
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={openingBroughtVanillaMl}
+                      onChange={(e) => setOpeningBroughtVanillaMl(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      placeholder="0"
+                    />
+                    <div className="flex gap-1 flex-wrap">
+                      {[0, 1000, 2000, 4000, 8000].map((ml) => (
+                        <button
+                          key={`van-${ml}`}
+                          type="button"
+                          onClick={() => setOpeningBroughtVanillaMl(ml)}
+                          className={`px-2 py-1 rounded text-xs font-bold border transition cursor-pointer ${
+                            openingBroughtVanillaMl === ml
+                              ? "bg-amber-500 border-amber-600 text-white"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50"
+                          }`}
+                        >
+                          {ml === 0 ? "0" : `+${ml / 1000}L`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -5501,6 +5633,40 @@ export default function PosTerminalPage() {
               </div>
             </div>
 
+            {/* Pilih Jenis Teh yang Diseduh */}
+            {(() => {
+              const jasmineSachet = rawMaterials.find((m) => m.name.toLowerCase().includes("teh jasmine jumbo"))?.current_stock ?? 0;
+              const vanillaSachet = rawMaterials.find((m) => m.name.toLowerCase().includes("teh vanilla jumbo"))?.current_stock ?? 0;
+              return (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("jasmine")}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      brewTeaType === "jasmine"
+                        ? "bg-emerald-50 border-emerald-500 ring-2 ring-emerald-200 text-emerald-950"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">🌼 Teh Jasmine Jumbo</div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">Stok kedai: <strong>{jasmineSachet}</strong> sachet</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("vanilla")}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      brewTeaType === "vanilla"
+                        ? "bg-amber-50 border-amber-500 ring-2 ring-amber-200 text-amber-950"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">🍦 Teh Vanilla Jumbo</div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">Stok kedai: <strong>{vanillaSachet}</strong> sachet</div>
+                  </button>
+                </div>
+              );
+            })()}
+
             {/* Ringkasan SOP Re-Brewing 8L */}
             <div className="p-3 bg-amber-50/80 rounded-2xl border border-amber-200/80 text-[11px] text-amber-950 space-y-1.5">
               <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
@@ -5508,10 +5674,10 @@ export default function PosTerminalPage() {
                 <span>SOP Standar Pembuatan 1 Batch (8 Liter): ~50–60 Menit</span>
               </div>
               <ul className="list-disc list-inside space-y-0.5 text-amber-900/90 pl-1">
-                <li><strong>1. Rebus Air (8L)</strong>: 20–30 menit sampai mendidih (100°C).</li>
+                <li><strong>1. Takaran</strong>: <strong>4 Sachet Teh Jumbo</strong> (Jasmine / Vanilla) + <strong>8 Liter</strong> Air Mendidih (1 sachet = 2.000 ml).</li>
                 <li><strong>2. Ekstraksi / Seduh Teh</strong>: 15 menit, panci tertutup rapat.</li>
-                <li><strong>3. Angkat &amp; Tiriskan</strong>: Angkat kantong teh (jangan diperas keras).</li>
-                <li><strong>4. Pendinginan Siap Saji</strong>: 15–25 menit (bisa gunakan rendaman ice bath agar cepat suam-suam kuku).</li>
+                <li><strong>3. Angkat &amp; Tiriskan</strong>: Angkat sachet teh (jangan diperas keras).</li>
+                <li><strong>4. Pendinginan Siap Saji</strong>: 15–25 menit (bisa gunakan ice bath). Otomatis memotong stok sachet di kedai.</li>
               </ul>
             </div>
 
@@ -5519,27 +5685,30 @@ export default function PosTerminalPage() {
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => handleRefillBrewBatch(8000)}
-                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-98"
+                disabled={isBrewingTea}
+                onClick={() => handleRefillBrewBatch(8000, 8000)}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-5 h-5 text-amber-300" />
-                <span>Selesai Seduh Baru (Isi Penuh 8.000 ml / 8L)</span>
+                <span>{isBrewingTea ? "Menyimpan..." : "Selesai Seduh Baru (8.000 ml · Potong 4 Sachet)"}</span>
               </button>
 
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => handleRefillBrewBatch(Math.min(8000, brewLiquidMl + 4000))}
-                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer"
+                  disabled={isBrewingTea}
+                  onClick={() => handleRefillBrewBatch(Math.min(16000, brewLiquidMl + 2000), 2000)}
+                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 4.000 ml (Setengah)
+                  + 2.000 ml (1 Sachet)
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleRefillBrewBatch(Math.min(8000, brewLiquidMl + 8000))}
-                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer"
+                  disabled={isBrewingTea}
+                  onClick={() => handleRefillBrewBatch(Math.min(16000, brewLiquidMl + 4000), 4000)}
+                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 8.000 ml (Tambah 8L)
+                  + 4.000 ml (2 Sachet)
                 </button>
               </div>
             </div>
@@ -5703,10 +5872,10 @@ export default function PosTerminalPage() {
                 <span>SOP Standar Larutan Gula (Simple Syrup): ~15–20 Menit</span>
               </div>
               <ul className="list-disc list-inside space-y-0.5 text-amber-900/90 pl-1">
-                <li><strong>1. Takaran</strong>: 1 kg Gula Pasir + 1 Liter (1.000 ml) Air Bersih.</li>
+                <li><strong>1. Takaran</strong>: 1 kg Gula Pasir → menghasilkan <strong>1 Liter (1.000 ml) Gula Cair</strong>.</li>
                 <li><strong>2. Didihkan Air</strong>: Rebus air sampai mendidih (100°C) di panci.</li>
                 <li><strong>3. Tuang &amp; Aduk</strong>: Kecilkan api, tuang gula pasir bertahap sambil diaduk hingga larut bening sempurna tanpa butiran.</li>
-                <li><strong>4. Hasil</strong>: Menghasilkan ~1.600 ml sirup kental (cukup untuk ~32 cup Jumbo normal @50ml).</li>
+                <li><strong>4. Hasil</strong>: 1.000 ml gula cair memotong 1.000 gr (1 kg) Gula Pasir di stok kedai.</li>
               </ul>
             </div>
 
@@ -5715,29 +5884,29 @@ export default function PosTerminalPage() {
               <button
                 type="button"
                 disabled={isSugarRefilling}
-                onClick={() => promptSugarRefillConfirm(1600)}
+                onClick={() => promptSugarRefillConfirm(1000)}
                 className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-5 h-5 text-amber-200" />
-                <span>{isSugarRefilling ? "Menyimpan ke Sistem..." : "Selesai Masak 1 Batch (Tambah +1.600 ml / 1.6L)"}</span>
+                <span>{isSugarRefilling ? "Menyimpan ke Sistem..." : "Selesai Masak 1 Batch (Tambah +1.000 ml / 1L)"}</span>
               </button>
 
               <div className="flex gap-2">
                 <button
                   type="button"
                   disabled={isSugarRefilling}
-                  onClick={() => promptSugarRefillConfirm(1600)}
+                  onClick={() => promptSugarRefillConfirm(1000)}
                   className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 1.600 ml (1 Kg Gula)
+                  + 1.000 ml (1 Kg Gula)
                 </button>
                 <button
                   type="button"
                   disabled={isSugarRefilling}
-                  onClick={() => promptSugarRefillConfirm(3200)}
+                  onClick={() => promptSugarRefillConfirm(2000)}
                   className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 3.200 ml (2 Kg Gula)
+                  + 2.000 ml (2 Kg Gula)
                 </button>
               </div>
             </div>
@@ -5807,7 +5976,7 @@ export default function PosTerminalPage() {
             <div className="mt-4 space-y-4">
               {/* Kalkulasi Potong Gula Pasir & Tambah Sirup */}
               {(() => {
-                const pendingGulaPasirUsed = Math.round((sugarRefillPendingAmount / 1600) * 1000);
+                const pendingGulaPasirUsed = Math.round(sugarRefillPendingAmount);
                 const sisaGulaPasir = Math.max(0, availableGulaPasirStockGram - pendingGulaPasirUsed);
                 const isPasirKurang = availableGulaPasirStockGram < pendingGulaPasirUsed;
 
@@ -5930,13 +6099,37 @@ export default function PosTerminalPage() {
                 Apakah batch seduhan teh 8 Liter baru sudah selesai dimasak, dingin, dan dituangkan penuh ke dispenser barrel?
               </p>
 
-              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 space-y-1">
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 space-y-2">
                 <div className="flex justify-between font-bold text-emerald-900">
                   <span>Volume Baru Dispenser:</span>
-                  <span className="font-mono">8.000 ml (8 Liter)</span>
+                  <span className="font-mono">8.000 ml (4 Sachet)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("jasmine")}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                      brewTeaType === "jasmine"
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-white text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    🌼 Jasmine Jumbo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("vanilla")}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                      brewTeaType === "vanilla"
+                        ? "bg-amber-600 text-white border-amber-600"
+                        : "bg-white text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    🍦 Vanilla Jumbo
+                  </button>
                 </div>
                 <div className="text-[11px] text-emerald-700">
-                  Estimasi porsi: ~32 cup Jumbo atau ~44 cup Reguler
+                  Otomatis memotong 4 sachet {brewTeaType === "vanilla" ? "Teh Vanilla Jumbo" : "Teh Jasmine Jumbo"} dari stok kedai.
                 </div>
               </div>
 
@@ -5950,8 +6143,9 @@ export default function PosTerminalPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={isBrewingTea}
                   onClick={() => {
-                    handleRefillBrewBatch(8000);
+                    handleRefillBrewBatch(8000, 8000);
                     setIsBrewConfirmModalOpen(false);
                   }}
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
@@ -6185,6 +6379,124 @@ export default function PosTerminalPage() {
           <div style={{ textAlign: "center", fontSize: "9px", marginTop: "4px" }}>
             <div>Terima Kasih Atas Kunjungan Anda!</div>
             <div>Follow IG: @yatehpoci</div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* LANDING PAGE DETAIL PESANAN SETELAH STRUK SELESAI TER-PRINT    */}
+      {/* Memblokir POS hingga karyawan menekan tombol Tutup & Lanjut    */}
+      {/* ============================================================== */}
+      {orderPrepOverlayReceipt && (
+        <div
+          className="fixed inset-0 z-[90] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Detail Pesanan Untuk Dibuat"
+        >
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[94vh] flex flex-col shadow-2xl border-2 border-emerald-500 overflow-hidden animate-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-800 text-white px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <div className="text-xs sm:text-sm font-bold uppercase tracking-wider text-emerald-200">
+                  Struk Tercetak · Detail Racikan Pesanan
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black tracking-tight mt-0.5">
+                  Order {orderPrepOverlayReceipt.orderId}
+                </h2>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="px-3 py-1 rounded-full bg-white/20 text-white text-sm sm:text-base font-extrabold">
+                  {orderPrepOverlayReceipt.paymentMethod}
+                </div>
+                <div className="text-xs sm:text-sm text-emerald-100 font-mono mt-1">
+                  {orderPrepOverlayReceipt.items.reduce((s, it) => s + it.quantity, 0)} Item
+                </div>
+              </div>
+            </div>
+
+            {/* Legenda Warna Gula */}
+            <div className="px-5 py-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs sm:text-sm font-extrabold shrink-0">
+              <span className="text-slate-600 mr-1">Warna Gula:</span>
+              <span className="px-2.5 py-1 rounded-lg bg-rose-600 text-white">FULL SUGAR (50ml)</span>
+              <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950">LESS SUGAR (20ml)</span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white">TAWAR (0ml)</span>
+            </div>
+
+            {/* Daftar Item Pesanan (Font Besar & Jelas) */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3.5 bg-slate-50">
+              {orderPrepOverlayReceipt.items.map((item, idx) => {
+                const isVoucher = item.name.includes("[VOUCHER STRUK]");
+                const isTawar = item.name.includes("(Tawar)");
+                const isLess = item.name.includes("(Less Sugar)");
+                const isTopping = item.name.includes("Topping");
+
+                const cleanName = item.name
+                  .replace(" (Tawar)", "")
+                  .replace(" (Less Sugar)", "")
+                  .replace(" [VOUCHER STRUK]", "")
+                  .replace(" [PROMO GRATIS]", "");
+
+                const sugarBadge = isVoucher
+                  ? { label: "🎟️ VOUCHER STRUK (TIDAK DISEDUH)", cls: "bg-indigo-600 text-white", card: "bg-indigo-50 border-indigo-300" }
+                  : isTopping
+                  ? { label: "TOPPING TAMBAHAN", cls: "bg-slate-700 text-white", card: "bg-white border-slate-300" }
+                  : isTawar
+                  ? { label: "TAWAR · 0 ml Gula", cls: "bg-emerald-600 text-white", card: "bg-emerald-50 border-emerald-400" }
+                  : isLess
+                  ? { label: "LESS SUGAR · 20 ml Gula", cls: "bg-amber-400 text-slate-950", card: "bg-amber-50 border-amber-400" }
+                  : { label: "FULL SUGAR · Normal 50 ml", cls: "bg-rose-600 text-white", card: "bg-rose-50 border-rose-400" };
+
+                return (
+                  <div
+                    key={idx}
+                    className={`p-4 sm:p-5 rounded-2xl border-2 shadow-sm flex items-start justify-between gap-4 ${sugarBadge.card}`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`px-3 py-1 rounded-xl text-sm sm:text-base font-black tracking-wide shadow-xs ${sugarBadge.cls}`}>
+                          {sugarBadge.label}
+                        </span>
+                        {item.name.includes("[PROMO GRATIS]") && (
+                          <span className="px-2.5 py-1 rounded-xl bg-amber-500 text-white text-xs sm:text-sm font-black">
+                            PROMO GRATIS
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="text-xl sm:text-2xl font-black text-slate-900 leading-snug">
+                        {cleanName}
+                      </h3>
+
+                      {item.notes && (
+                        <div className="inline-block px-3 py-1.5 rounded-xl bg-sky-100 border border-sky-300 text-sky-950 text-sm sm:text-base font-bold">
+                          📝 Catatan: {item.notes}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="shrink-0 flex flex-col items-center justify-center bg-white border-2 border-slate-300 rounded-2xl px-4 py-2.5 min-w-[74px] shadow-xs">
+                      <span className="text-xs font-bold text-slate-500 uppercase">Qty</span>
+                      <span className="text-3xl sm:text-4xl font-black font-mono text-slate-900 leading-none mt-0.5">
+                        {item.quantity}x
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Footer Wajib Ditutup Sebelum Order Selanjutnya */}
+            <div className="p-4 sm:p-5 bg-white border-t border-slate-200 shrink-0">
+              <button
+                type="button"
+                onClick={() => setOrderPrepOverlayReceipt(null)}
+                className="w-full py-4 px-6 rounded-2xl bg-slate-900 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-base sm:text-xl shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
+                <span>Tutup &amp; Lanjut Order Berikutnya</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

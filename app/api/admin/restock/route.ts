@@ -262,6 +262,50 @@ export async function POST(req: Request) {
       });
     }
 
+    // 3b. Mode: Central Out (Pengurangan / Koreksi Keluar Stok Gudang Pusat)
+    if (mode === "central_out") {
+      const targetQty = typeof quantity === "number" ? quantity : addedQuantity;
+      if (!rawMaterialId || typeof targetQty !== "number" || targetQty <= 0) {
+        return NextResponse.json({ error: "Bahan baku dan jumlah pengurangan tidak valid (> 0)." }, { status: 400 });
+      }
+
+      const rawMat = await prisma.rawMaterial.findUnique({ where: { id: rawMaterialId } });
+      if (!rawMat) {
+        return NextResponse.json({ error: "Bahan baku tidak ditemukan." }, { status: 404 });
+      }
+
+      if (rawMat.master_stock < targetQty) {
+        return NextResponse.json(
+          { error: `Stok Gudang Pusat (${rawMat.master_stock.toLocaleString("id-ID")} ${rawMat.unit}) tidak mencukupi untuk dikurangi ${targetQty.toLocaleString("id-ID")} ${rawMat.unit}.` },
+          { status: 400 }
+        );
+      }
+
+      const updated = await prisma.rawMaterial.update({
+        where: { id: rawMaterialId },
+        data: {
+          master_stock: { decrement: targetQty },
+        },
+      });
+
+      await prisma.stockTransferLog.create({
+        data: {
+          raw_material_id: rawMaterialId,
+          from_location: "central",
+          to_location: "adjustment",
+          quantity: targetQty,
+          type: "central_out",
+          notes: notes || "Pengurangan stok Gudang Pusat (adjustment keluar)",
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Berhasil mengurangi -${targetQty.toLocaleString("id-ID")} ${updated.unit} dari Master Stock Gudang Pusat. Sisa stok pusat: ${updated.master_stock.toLocaleString("id-ID")} ${updated.unit}.`,
+        rawMaterial: updated,
+      });
+    }
+
     // 4. Mode: Central Set (Opname / Koreksi Stok Gudang Pusat Langsung)
     if (mode === "central_set") {
       const targetQty = typeof quantity === "number" ? quantity : addedQuantity;

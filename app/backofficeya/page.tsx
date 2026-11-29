@@ -27,6 +27,7 @@ import {
   Coffee,
   X,
   Plus,
+  Minus,
   ShoppingBag,
   FileText,
   Download,
@@ -785,12 +786,12 @@ export default function AdminDashboardPage() {
   const [restockOutletId, setRestockOutletId] = useState<string>("");
   const [selectedMaterialId, setSelectedMaterialId] = useState<string>("");
   const [restockQty, setRestockQty] = useState<string>("");
-  const [restockMode, setRestockMode] = useState<"add" | "return" | "central_in" | "central_set">("add");
+  const [restockMode, setRestockMode] = useState<"add" | "return" | "central_in" | "central_out" | "central_set">("add");
   const [restockNotes, setRestockNotes] = useState<string>("");
   const [restockMessage, setRestockMessage] = useState<string | null>(null);
 
   const openRestockModal = (
-    mode: "add" | "return" | "central_in" | "central_set" = "add",
+    mode: "add" | "return" | "central_in" | "central_out" | "central_set" = "add",
     materialId?: string,
     outletId?: string
   ) => {
@@ -800,7 +801,12 @@ export default function AdminDashboardPage() {
     else if (!restockOutletId && data?.outlets && data.outlets.length > 0) {
       setRestockOutletId(data.outlets[0].id);
     }
-    setRestockQty("");
+    if (mode === "central_set" && materialId) {
+      const mat = data?.rawMaterials?.find((m: any) => m.id === materialId);
+      setRestockQty(mat !== undefined ? String(mat.master_stock ?? 0) : "");
+    } else {
+      setRestockQty("");
+    }
     setRestockNotes("");
     setRestockMessage(null);
     setIsRestockOpen(true);
@@ -2892,8 +2898,13 @@ export default function AdminDashboardPage() {
     setRestockMessage(null);
 
     const qty = parseFloat(restockQty);
-    if (!selectedMaterialId || isNaN(qty) || qty <= 0) {
-      setRestockMessage("Pilih bahan baku dan masukkan jumlah yang valid (> 0).");
+    const allowZero = restockMode === "central_set";
+    if (!selectedMaterialId || isNaN(qty) || (allowZero ? qty < 0 : qty <= 0)) {
+      setRestockMessage(
+        allowZero
+          ? "Pilih bahan baku dan masukkan jumlah stok yang valid (>= 0)."
+          : "Pilih bahan baku dan masukkan jumlah yang valid (> 0)."
+      );
       return;
     }
 
@@ -4103,6 +4114,77 @@ export default function AdminDashboardPage() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Performa Extra Penjualan & Insentif Gaji Karyawan (Rp 1.500 / cup di atas target harian) */}
+                  <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                      <div>
+                        <h4 className="font-black text-sm text-slate-900 flex items-center gap-2">
+                          <Target className="w-4 h-4 text-emerald-700" />
+                          Performa Extra Penjualan &amp; Insentif Gaji Karyawan
+                        </h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Hanya menghitung cup terjual berbayar (tidak termasuk cup promo/gratis) setelah melampaui target harian kedai (Rp 1.500 / cup extra).
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-right">
+                          <span className="text-[10px] font-bold text-emerald-700 block uppercase">Total Extra Cup</span>
+                          <span className="text-sm font-black font-mono text-emerald-900">
+                            +{(financeData?.employeePerformance?.totalExtraCups || 0).toLocaleString("id-ID")} cup
+                          </span>
+                        </div>
+                        <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-right">
+                          <span className="text-[10px] font-bold text-amber-800 block uppercase">Total Insentif</span>
+                          <span className="text-sm font-black font-mono text-amber-950">
+                            {formatRupiah(financeData?.employeePerformance?.totalIncentiveRp || 0)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {(!financeData?.employeePerformance?.dailyBreakdown || financeData.employeePerformance.dailyBreakdown.length === 0) ? (
+                      <p className="text-xs text-slate-400 italic py-4 text-center">Belum ada data penjualan harian pada periode ini.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                            <tr>
+                              <th className="py-2 px-3">Tanggal</th>
+                              <th className="py-2 px-3">Kedai</th>
+                              <th className="py-2 px-3 text-right">Target/Hari</th>
+                              <th className="py-2 px-3 text-right">Cup Berbayar</th>
+                              <th className="py-2 px-3 text-right">Extra Cup</th>
+                              <th className="py-2 px-3 text-right">Insentif (Rp 1.500)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {financeData.employeePerformance.dailyBreakdown.slice(0, 31).map((d: any, idx: number) => (
+                              <tr key={`${d.outletId}-${d.date}-${idx}`} className="hover:bg-slate-50/80">
+                                <td className="py-2 px-3 font-mono font-bold text-slate-700">{d.date}</td>
+                                <td className="py-2 px-3 font-semibold text-slate-800">{d.outletName}</td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-500">{d.dailyTarget} cup</td>
+                                <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                                  {d.paidCups} cup
+                                  {d.freeCups > 0 && <span className="text-[10px] text-amber-600 ml-1">(+{d.freeCups} gratis)</span>}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black">
+                                  {d.extraCups > 0 ? (
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">+{d.extraCups} cup</span>
+                                  ) : (
+                                    <span className="text-slate-400">0</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black text-amber-800">
+                                  {formatRupiah(d.incentiveRp)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -4876,6 +4958,77 @@ export default function AdminDashboardPage() {
                         </div>
                       </div>
                     </div>
+                  </div>
+
+                  {/* Performa Extra Penjualan & Insentif Gaji Karyawan (Rp 1.500 / cup di atas target harian) */}
+                  <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                      <div>
+                        <h4 className="font-black text-sm text-slate-900 flex items-center gap-2">
+                          <Target className="w-4 h-4 text-emerald-700" />
+                          Performa Extra Penjualan &amp; Insentif Gaji Karyawan
+                        </h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Hanya menghitung cup terjual berbayar (tidak termasuk cup promo/gratis) setelah melampaui target harian kedai (Rp 1.500 / cup extra).
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-right">
+                          <span className="text-[10px] font-bold text-emerald-700 block uppercase">Total Extra Cup</span>
+                          <span className="text-sm font-black font-mono text-emerald-900">
+                            +{(financeData?.employeePerformance?.totalExtraCups || 0).toLocaleString("id-ID")} cup
+                          </span>
+                        </div>
+                        <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-right">
+                          <span className="text-[10px] font-bold text-amber-800 block uppercase">Total Insentif</span>
+                          <span className="text-sm font-black font-mono text-amber-950">
+                            {formatRupiah(financeData?.employeePerformance?.totalIncentiveRp || 0)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {(!financeData?.employeePerformance?.dailyBreakdown || financeData.employeePerformance.dailyBreakdown.length === 0) ? (
+                      <p className="text-xs text-slate-400 italic py-4 text-center">Belum ada data penjualan harian pada periode ini.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                            <tr>
+                              <th className="py-2 px-3">Tanggal</th>
+                              <th className="py-2 px-3">Kedai</th>
+                              <th className="py-2 px-3 text-right">Target/Hari</th>
+                              <th className="py-2 px-3 text-right">Cup Berbayar</th>
+                              <th className="py-2 px-3 text-right">Extra Cup</th>
+                              <th className="py-2 px-3 text-right">Insentif (Rp 1.500)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {financeData.employeePerformance.dailyBreakdown.slice(0, 31).map((d: any, idx: number) => (
+                              <tr key={`${d.outletId}-${d.date}-${idx}`} className="hover:bg-slate-50/80">
+                                <td className="py-2 px-3 font-mono font-bold text-slate-700">{d.date}</td>
+                                <td className="py-2 px-3 font-semibold text-slate-800">{d.outletName}</td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-500">{d.dailyTarget} cup</td>
+                                <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                                  {d.paidCups} cup
+                                  {d.freeCups > 0 && <span className="text-[10px] text-amber-600 ml-1">(+{d.freeCups} gratis)</span>}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black">
+                                  {d.extraCups > 0 ? (
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">+{d.extraCups} cup</span>
+                                  ) : (
+                                    <span className="text-slate-400">0</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-black text-amber-800">
+                                  {formatRupiah(d.incentiveRp)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -5948,6 +6101,14 @@ export default function AdminDashboardPage() {
                   >
                     <Plus className="w-4 h-4" />
                     <span>+ Pasokan Supplier</span>
+                  </button>
+
+                  <button
+                    onClick={() => openRestockModal("central_out")}
+                    className="px-3 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 font-bold text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                    <span>Kurangi Stok Pusat</span>
                   </button>
                 </div>
               </div>
@@ -7695,7 +7856,7 @@ export default function AdminDashboardPage() {
                     <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
-                      placeholder="Cari kode (VCR-...) / menu..."
+                      placeholder="Cari kode voucher / menu..."
                       value={voucherSearch}
                       onChange={(e) => setVoucherSearch(e.target.value)}
                       className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
@@ -10429,7 +10590,7 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* Mode Selector Tabs */}
-            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl my-3 text-xs font-bold">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 bg-slate-100 rounded-xl my-3 text-[11px] font-bold">
               <button
                 type="button"
                 onClick={() => setRestockMode("add")}
@@ -10458,7 +10619,27 @@ export default function AdminDashboardPage() {
                   : "text-slate-600 hover:text-slate-900"
                   }`}
               >
-                Pasokan Masuk
+                + Pasokan
+              </button>
+              <button
+                type="button"
+                onClick={() => setRestockMode("central_out")}
+                className={`py-1.5 px-2 rounded-lg transition text-center ${restockMode === "central_out"
+                  ? "bg-rose-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
+              >
+                - Kurangi Pusat
+              </button>
+              <button
+                type="button"
+                onClick={() => setRestockMode("central_set")}
+                className={`py-1.5 px-2 rounded-lg transition text-center col-span-2 sm:col-span-1 ${restockMode === "central_set"
+                  ? "bg-slate-800 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
+              >
+                Edit / Set Pusat
               </button>
             </div>
 
@@ -10578,11 +10759,14 @@ export default function AdminDashboardPage() {
                   nextKedai = currentKedai - inputNum;
                 } else if (restockMode === "central_in") {
                   nextPusat = currentPusat + inputNum;
+                } else if (restockMode === "central_out") {
+                  nextPusat = currentPusat - inputNum;
                 } else if (restockMode === "central_set") {
                   nextPusat = inputNum;
                 }
 
                 const isGram = selMat?.unit === "gram";
+                const showPreview = restockMode === "central_set" ? restockQty !== "" : inputNum > 0;
 
                 return (
                   <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 text-xs space-y-1.5 font-mono">
@@ -10592,7 +10776,7 @@ export default function AdminDashboardPage() {
                         {isGram
                           ? `${(currentPusat / 1000).toLocaleString("id-ID")} kg (${currentPusat.toLocaleString("id-ID")} gr)`
                           : `${currentPusat.toLocaleString("id-ID")} ${selMat?.unit}`}
-                        {inputNum > 0 && (
+                        {showPreview && (
                           <span className={`ml-2 font-black ${nextPusat < 0 ? "text-rose-600" : "text-emerald-700"}`}>
                             ➔ {isGram ? `${(nextPusat / 1000).toLocaleString("id-ID")} kg` : `${nextPusat.toLocaleString("id-ID")} ${selMat?.unit}`}
                           </span>
@@ -10656,7 +10840,8 @@ export default function AdminDashboardPage() {
                           onClick={() => setRestockQty(String(val))}
                           className="px-2 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 border border-slate-200 rounded-lg text-[10px] font-mono font-bold transition cursor-pointer"
                         >
-                          +{isGram ? `${(val / 1000).toLocaleString("id-ID")} kg (${val.toLocaleString("id-ID")} gr)` : `${val.toLocaleString("id-ID")} ${selMat?.unit || ""}`}
+                          {restockMode === "central_out" || restockMode === "return" ? "-" : restockMode === "central_set" ? "" : "+"}
+                          {isGram ? `${(val / 1000).toLocaleString("id-ID")} kg (${val.toLocaleString("id-ID")} gr)` : `${val.toLocaleString("id-ID")} ${selMat?.unit || ""}`}
                         </button>
                       ))}
                     </div>
