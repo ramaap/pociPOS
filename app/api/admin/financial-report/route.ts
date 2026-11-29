@@ -10,7 +10,9 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "cup jumbo": 800, // Rp 800 / pcs (Cup 22 oz Poci)
   "kantong teh": 6000, // Rp 6.000 / kantong jumbo (32 cup)
   "gula cair": 14, // Rp 14 / ml (~Rp 697 / porsi 50ml)
-  "liquid tea premix": 12, // Rp 12 / ml (Rp 12.000 / liter)
+  "liquid tea premix": 3, // Rp 3 / ml (4 sachet Teh Jumbo @Rp 6.000 = Rp 24.000 / 8.000 ml)
+  "teh jasmine jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
+  "teh vanilla jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
 
   // 15 Varian Sachet Resmi Vendor Teh Poci (Sesuai Daftar Resmi Vendor)
   "poci mix apple 3g": 850,

@@ -307,9 +307,42 @@ export default function PosTerminalPage() {
     }
   };
 
-  // Handler isi ulang / reset batch seduhan (default 8.000 ml = 8 Liter)
-  const handleRefillBrewBatch = (amount = 8000) => {
+  const [brewTeaType, setBrewTeaType] = useState<"jasmine" | "vanilla">("jasmine");
+  const [isBrewingTea, setIsBrewingTea] = useState<boolean>(false);
+
+  // Handler isi ulang / reset batch seduhan (default 8.000 ml = 8 Liter -> potong 4 sachet Teh Jumbo)
+  const handleRefillBrewBatch = async (amount = 8000, addedBrewMl?: number) => {
     const val = Math.max(0, amount);
+    let deductInfo = "";
+
+    if (addedBrewMl && addedBrewMl > 0 && selectedOutletId) {
+      setIsBrewingTea(true);
+      try {
+        const res = await fetch("/api/tea-brew", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            outletId: selectedOutletId,
+            teaType: brewTeaType,
+            brewMl: addedBrewMl,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setRawMaterials((prev) =>
+            prev.map((m) =>
+              m.id === data.rawMaterialId ? { ...m, current_stock: data.remainingSachets } : m
+            )
+          );
+          deductInfo = ` (Potong -${data.sachetsDeducted} sachet ${data.rawMaterialName}, sisa: ${data.remainingSachets} sachet)`;
+        }
+      } catch (err) {
+        console.error("Gagal memotong stok sachet teh:", err);
+      } finally {
+        setIsBrewingTea(false);
+      }
+    }
+
     setBrewLiquidMl(val);
     setCustomBrewInput(String(val));
     if (selectedOutletId) {
@@ -318,21 +351,21 @@ export default function PosTerminalPage() {
     setIsBrewAlertDismissed(false);
     setIsBrewModalOpen(false);
     setBrewSuccessToast(
-      `✅ Dispenser teh berhasil diisi ulang: ${(val / 1000).toFixed(1)}L (${val.toLocaleString("id-ID")} ml) siap disajikan!`
+      `✅ Dispenser teh berhasil diisi ulang: ${(val / 1000).toFixed(1)}L (${val.toLocaleString("id-ID")} ml) siap disajikan!${deductInfo}`
     );
-    setTimeout(() => setBrewSuccessToast(null), 4500);
+    setTimeout(() => setBrewSuccessToast(null), 5000);
   };
 
   // ================= RE-BREWING & STOK GULA CAIR (SIMPLE SYRUP) STATE =================
   const [isSugarAlertDismissed, setIsSugarAlertDismissed] = useState<boolean>(false);
   const [isSugarModalOpen, setIsSugarModalOpen] = useState<boolean>(false);
-  const [customSugarInput, setCustomSugarInput] = useState<string>("1600");
+  const [customSugarInput, setCustomSugarInput] = useState<string>("1000");
   const [sugarSuccessToast, setSugarSuccessToast] = useState<string | null>(null);
   const [isSugarRefilling, setIsSugarRefilling] = useState<boolean>(false);
 
-  // Modal Konfirmasi Masak Gula (+1.6L dsb) & Audit Log
+  // Modal Konfirmasi Masak Gula (+1L dsb) & Audit Log
   const [isSugarConfirmModalOpen, setIsSugarConfirmModalOpen] = useState<boolean>(false);
-  const [sugarRefillPendingAmount, setSugarRefillPendingAmount] = useState<number>(1600);
+  const [sugarRefillPendingAmount, setSugarRefillPendingAmount] = useState<number>(1000);
   const [sugarRefillNotes, setSugarRefillNotes] = useState<string>("");
 
   const promptSugarRefillConfirm = (amount: number) => {
@@ -5596,6 +5629,40 @@ export default function PosTerminalPage() {
               </div>
             </div>
 
+            {/* Pilih Jenis Teh yang Diseduh */}
+            {(() => {
+              const jasmineSachet = rawMaterials.find((m) => m.name.toLowerCase().includes("teh jasmine jumbo"))?.current_stock ?? 0;
+              const vanillaSachet = rawMaterials.find((m) => m.name.toLowerCase().includes("teh vanilla jumbo"))?.current_stock ?? 0;
+              return (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("jasmine")}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      brewTeaType === "jasmine"
+                        ? "bg-emerald-50 border-emerald-500 ring-2 ring-emerald-200 text-emerald-950"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">🌼 Teh Jasmine Jumbo</div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">Stok kedai: <strong>{jasmineSachet}</strong> sachet</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("vanilla")}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      brewTeaType === "vanilla"
+                        ? "bg-amber-50 border-amber-500 ring-2 ring-amber-200 text-amber-950"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">🍦 Teh Vanilla Jumbo</div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">Stok kedai: <strong>{vanillaSachet}</strong> sachet</div>
+                  </button>
+                </div>
+              );
+            })()}
+
             {/* Ringkasan SOP Re-Brewing 8L */}
             <div className="p-3 bg-amber-50/80 rounded-2xl border border-amber-200/80 text-[11px] text-amber-950 space-y-1.5">
               <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
@@ -5603,10 +5670,10 @@ export default function PosTerminalPage() {
                 <span>SOP Standar Pembuatan 1 Batch (8 Liter): ~50–60 Menit</span>
               </div>
               <ul className="list-disc list-inside space-y-0.5 text-amber-900/90 pl-1">
-                <li><strong>1. Rebus Air (8L)</strong>: 20–30 menit sampai mendidih (100°C).</li>
+                <li><strong>1. Takaran</strong>: <strong>4 Sachet Teh Jumbo</strong> (Jasmine / Vanilla) + <strong>8 Liter</strong> Air Mendidih (1 sachet = 2.000 ml).</li>
                 <li><strong>2. Ekstraksi / Seduh Teh</strong>: 15 menit, panci tertutup rapat.</li>
-                <li><strong>3. Angkat &amp; Tiriskan</strong>: Angkat kantong teh (jangan diperas keras).</li>
-                <li><strong>4. Pendinginan Siap Saji</strong>: 15–25 menit (bisa gunakan rendaman ice bath agar cepat suam-suam kuku).</li>
+                <li><strong>3. Angkat &amp; Tiriskan</strong>: Angkat sachet teh (jangan diperas keras).</li>
+                <li><strong>4. Pendinginan Siap Saji</strong>: 15–25 menit (bisa gunakan ice bath). Otomatis memotong stok sachet di kedai.</li>
               </ul>
             </div>
 
@@ -5614,27 +5681,30 @@ export default function PosTerminalPage() {
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => handleRefillBrewBatch(8000)}
-                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-98"
+                disabled={isBrewingTea}
+                onClick={() => handleRefillBrewBatch(8000, 8000)}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-5 h-5 text-amber-300" />
-                <span>Selesai Seduh Baru (Isi Penuh 8.000 ml / 8L)</span>
+                <span>{isBrewingTea ? "Menyimpan..." : "Selesai Seduh Baru (8.000 ml · Potong 4 Sachet)"}</span>
               </button>
 
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => handleRefillBrewBatch(Math.min(8000, brewLiquidMl + 4000))}
-                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer"
+                  disabled={isBrewingTea}
+                  onClick={() => handleRefillBrewBatch(Math.min(16000, brewLiquidMl + 2000), 2000)}
+                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 4.000 ml (Setengah)
+                  + 2.000 ml (1 Sachet)
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleRefillBrewBatch(Math.min(8000, brewLiquidMl + 8000))}
-                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer"
+                  disabled={isBrewingTea}
+                  onClick={() => handleRefillBrewBatch(Math.min(16000, brewLiquidMl + 4000), 4000)}
+                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 8.000 ml (Tambah 8L)
+                  + 4.000 ml (2 Sachet)
                 </button>
               </div>
             </div>
@@ -6025,13 +6095,37 @@ export default function PosTerminalPage() {
                 Apakah batch seduhan teh 8 Liter baru sudah selesai dimasak, dingin, dan dituangkan penuh ke dispenser barrel?
               </p>
 
-              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 space-y-1">
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 space-y-2">
                 <div className="flex justify-between font-bold text-emerald-900">
                   <span>Volume Baru Dispenser:</span>
-                  <span className="font-mono">8.000 ml (8 Liter)</span>
+                  <span className="font-mono">8.000 ml (4 Sachet)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("jasmine")}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                      brewTeaType === "jasmine"
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-white text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    🌼 Jasmine Jumbo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBrewTeaType("vanilla")}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                      brewTeaType === "vanilla"
+                        ? "bg-amber-600 text-white border-amber-600"
+                        : "bg-white text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    🍦 Vanilla Jumbo
+                  </button>
                 </div>
                 <div className="text-[11px] text-emerald-700">
-                  Estimasi porsi: ~32 cup Jumbo atau ~44 cup Reguler
+                  Otomatis memotong 4 sachet {brewTeaType === "vanilla" ? "Teh Vanilla Jumbo" : "Teh Jasmine Jumbo"} dari stok kedai.
                 </div>
               </div>
 
@@ -6045,8 +6139,9 @@ export default function PosTerminalPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={isBrewingTea}
                   onClick={() => {
-                    handleRefillBrewBatch(8000);
+                    handleRefillBrewBatch(8000, 8000);
                     setIsBrewConfirmModalOpen(false);
                   }}
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
