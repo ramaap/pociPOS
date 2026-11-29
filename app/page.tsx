@@ -381,7 +381,7 @@ export default function PosTerminalPage() {
     setOutletPinInput("");
   };
 
-  const handleRefillSugarBatch = async (amount = 1600, notes?: string) => {
+  const handleRefillSugarBatch = async (amount = 1000, notes?: string) => {
     if (!selectedOutletId) return;
     setIsSugarRefilling(true);
     try {
@@ -3176,10 +3176,10 @@ export default function PosTerminalPage() {
                 <button
                   type="button"
                   disabled={isSugarRefilling}
-                  onClick={() => promptSugarRefillConfirm(1600)}
+                  onClick={() => promptSugarRefillConfirm(1000)}
                   className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
                 >
-                  Selesai Masak (+1.6L)
+                  Selesai Masak (+1L)
                 </button>
                 <button
                   type="button"
@@ -3226,7 +3226,7 @@ export default function PosTerminalPage() {
                       Sisa cairan gula tinggal <strong>{Math.round(availableGulaStockMl)} ml</strong> (cukup untuk{" "}
                       <strong>~{gulaJumboCupsLeft} cup Jumbo</strong> @50ml atau{" "}
                       <strong>~{Math.floor(availableGulaStockMl / 40)} cup Reguler</strong> @40ml).
-                      Standar SOP Poci: Larutkan <strong>1 kg Gula Pasir + 1 Liter Air Panas</strong> (menghasilkan ~1.600 ml sirup kental).
+                      Standar SOP Poci: <strong>1 kg Gula Pasir</strong> menghasilkan <strong>1 Liter (1.000 ml) Gula Cair</strong>.
                     </p>
                   </div>
                 </div>
@@ -3236,12 +3236,12 @@ export default function PosTerminalPage() {
                   <button
                     type="button"
                     disabled={isSugarRefilling}
-                    onClick={() => promptSugarRefillConfirm(1600)}
+                    onClick={() => promptSugarRefillConfirm(1000)}
                     className="flex-1 sm:flex-initial px-3.5 py-2 bg-white hover:bg-amber-50 text-amber-950 rounded-xl text-xs font-black shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
-                    title="Klik jika batch gula baru sudah matang dan siap disajikan (+1.600 ml)"
+                    title="Klik jika batch gula baru sudah matang dan siap disajikan (+1.000 ml)"
                   >
                     <CheckCircle2 className="w-4 h-4 text-amber-600" />
-                    <span>{isSugarRefilling ? "Menyimpan..." : "Selesai Masak (+1.6L)"}</span>
+                    <span>{isSugarRefilling ? "Menyimpan..." : "Selesai Masak (+1L)"}</span>
                   </button>
 
                   <button
@@ -5798,10 +5798,10 @@ export default function PosTerminalPage() {
                 <span>SOP Standar Larutan Gula (Simple Syrup): ~15–20 Menit</span>
               </div>
               <ul className="list-disc list-inside space-y-0.5 text-amber-900/90 pl-1">
-                <li><strong>1. Takaran</strong>: 1 kg Gula Pasir + 1 Liter (1.000 ml) Air Bersih.</li>
+                <li><strong>1. Takaran</strong>: 1 kg Gula Pasir → menghasilkan <strong>1 Liter (1.000 ml) Gula Cair</strong>.</li>
                 <li><strong>2. Didihkan Air</strong>: Rebus air sampai mendidih (100°C) di panci.</li>
                 <li><strong>3. Tuang &amp; Aduk</strong>: Kecilkan api, tuang gula pasir bertahap sambil diaduk hingga larut bening sempurna tanpa butiran.</li>
-                <li><strong>4. Hasil</strong>: Menghasilkan ~1.600 ml sirup kental (cukup untuk ~32 cup Jumbo normal @50ml).</li>
+                <li><strong>4. Hasil</strong>: 1.000 ml gula cair memotong 1.000 gr (1 kg) Gula Pasir di stok kedai.</li>
               </ul>
             </div>
 
@@ -5810,29 +5810,29 @@ export default function PosTerminalPage() {
               <button
                 type="button"
                 disabled={isSugarRefilling}
-                onClick={() => promptSugarRefillConfirm(1600)}
+                onClick={() => promptSugarRefillConfirm(1000)}
                 className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-5 h-5 text-amber-200" />
-                <span>{isSugarRefilling ? "Menyimpan ke Sistem..." : "Selesai Masak 1 Batch (Tambah +1.600 ml / 1.6L)"}</span>
+                <span>{isSugarRefilling ? "Menyimpan ke Sistem..." : "Selesai Masak 1 Batch (Tambah +1.000 ml / 1L)"}</span>
               </button>
 
               <div className="flex gap-2">
                 <button
                   type="button"
                   disabled={isSugarRefilling}
-                  onClick={() => promptSugarRefillConfirm(1600)}
+                  onClick={() => promptSugarRefillConfirm(1000)}
                   className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 1.600 ml (1 Kg Gula)
+                  + 1.000 ml (1 Kg Gula)
                 </button>
                 <button
                   type="button"
                   disabled={isSugarRefilling}
-                  onClick={() => promptSugarRefillConfirm(3200)}
+                  onClick={() => promptSugarRefillConfirm(2000)}
                   className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
-                  + 3.200 ml (2 Kg Gula)
+                  + 2.000 ml (2 Kg Gula)
                 </button>
               </div>
             </div>

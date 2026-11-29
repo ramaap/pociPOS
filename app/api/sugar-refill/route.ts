@@ -183,8 +183,8 @@ export async function POST(req: Request) {
     const isBrew = type === "brew" || (typeof addedMl === "number" && addedMl > 0);
 
     if (isBrew && deltaMl > 0) {
-      // 1 batch standar (+1.600 ml) memotong 1.000 gr Gula Pasir
-      gulaPasirDeducted = Math.round((deltaMl / 1600) * 1000);
+      // Pembuatan 1 Liter (1.000 ml) Gula Cair memotong 1 kg (1.000 gr) Gula Pasir
+      gulaPasirDeducted = Math.round(deltaMl);
 
       const gulaPasirMat = await prisma.rawMaterial.findFirst({
         where: { name: { contains: "Gula Pasir" } },
