@@ -90,11 +90,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Kedai / Outlet tidak ditemukan." }, { status: 404 });
     }
 
-    // Generate kode voucher unik 6 digit angka
-    let code = `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`;
+    // Generate kode voucher unik sederhana (6 karakter huruf & angka)
+    const genCode = () => {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+    };
+    let code = genCode();
     let exists = await prisma.promoVoucher.findUnique({ where: { code } });
     while (exists) {
-      code = `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`;
+      code = genCode();
       exists = await prisma.promoVoucher.findUnique({ where: { code } });
     }
 

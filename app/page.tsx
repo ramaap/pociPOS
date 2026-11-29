@@ -1478,15 +1478,12 @@ export default function PosTerminalPage() {
       return;
     }
 
-    // Auto-normalize format input kode voucher kasir: "193654" -> "VCR-POC-193654", "POC-193654" -> "VCR-POC-193654"
-    if (/^\d{6}$/.test(code)) {
-      code = `VCR-POC-${code}`;
-    } else if (code.startsWith("POC-")) {
+    if (code.startsWith("POC-")) {
       code = `VCR-${code}`;
     }
 
-    // A. Penukaran Voucher Klaim Struk (Opsi C: Voucher Next Order, format: VCR-POC-XXXXX)
-    if (code.startsWith("VCR-")) {
+    // A. Penukaran Voucher Klaim Struk (format sederhana huruf & angka, atau legacy VCR-POC-XXXXX)
+    if (code.startsWith("VCR-") || /^[A-Z0-9]{5,12}$/.test(code)) {
       if (redeemedVoucherCode) {
         setPromoMessage({
           type: "error",
@@ -1616,13 +1613,18 @@ export default function PosTerminalPage() {
     setTimeout(() => setPromoMessage(null), 4000);
   };
 
+  const generateSimpleVoucherCode = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+  };
+
   // Toggle antara "Sajikan Fisik Sekarang" vs "Cetak Jadi Voucher di Struk" (Opsi C)
   const togglePromoVoucherMode = (cartId: string) => {
     setCart((prev) =>
       prev.map((item) => {
         if (item.id !== cartId) return item;
         const nextIsVoucher = !item.isPromoVoucher;
-        const code = item.voucherCode || `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`;
+        const code = item.voucherCode || generateSimpleVoucherCode();
         const expiry = item.voucherExpiresAt || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
         return {
           ...item,
@@ -1697,7 +1699,7 @@ export default function PosTerminalPage() {
           availableCupForBonus >= requiredCupForBonus;
 
         const isVoucherMode = !canServePhysically;
-        const voucherCode = existingPromoItem?.voucherCode || `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`;
+        const voucherCode = existingPromoItem?.voucherCode || generateSimpleVoucherCode();
         const voucherExpiresAt = existingPromoItem?.voucherExpiresAt || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
 
         if (!existingPromoItem) {
@@ -1795,7 +1797,7 @@ export default function PosTerminalPage() {
     const voucherCartItem = cart.find((i) => i.isPromoVoucher);
     const promoVoucherData = voucherCartItem
       ? {
-          code: voucherCartItem.voucherCode || `VCR-POC-${Math.floor(100000 + Math.random() * 900000)}`,
+          code: voucherCartItem.voucherCode || generateSimpleVoucherCode(),
           title: "Gratis 1 Teh Poci Ori Jumbo",
           validUntil: voucherCartItem.voucherExpiresAt
             ? new Date(voucherCartItem.voucherExpiresAt).toLocaleDateString("id-ID")
@@ -3872,7 +3874,7 @@ export default function PosTerminalPage() {
               <div className="flex gap-1.5">
                 <input
                   type="text"
-                  placeholder="Kode Diskon / Voucher (cth: VCR-...)"
+                  placeholder="Kode Diskon / Voucher (cth: A7K9P2)"
                   value={promoCodeInput}
                   onChange={(e) => setPromoCodeInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -4327,7 +4329,7 @@ export default function PosTerminalPage() {
               <div className="flex gap-1.5">
                 <input
                   type="text"
-                  placeholder="Kode Diskon / Voucher (cth: VCR-...)"
+                  placeholder="Kode Diskon / Voucher (cth: A7K9P2)"
                   value={promoCodeInput}
                   onChange={(e) => setPromoCodeInput(e.target.value)}
                   onKeyDown={(e) => {

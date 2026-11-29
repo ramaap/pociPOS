@@ -11,10 +11,17 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Kode voucher wajib diisi." }, { status: 400 });
     }
 
-    const voucher = await prisma.promoVoucher.findUnique({
+    let voucher = await prisma.promoVoucher.findUnique({
       where: { code },
       include: { outlet: true },
     });
+
+    if (!voucher && /^\d{6}$/.test(code)) {
+      voucher = await prisma.promoVoucher.findUnique({
+        where: { code: `VCR-POC-${code}` },
+        include: { outlet: true },
+      });
+    }
 
     if (!voucher) {
       return NextResponse.json(
