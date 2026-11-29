@@ -150,6 +150,35 @@ export async function POST(req: Request) {
       });
     }
 
+    // 2b. Tambahan biang teh yang dibawa kasir saat buka shift (Jasmine & Vanilla)
+    const addedJasmineTeaMl = Number(body.added_jasmine_tea_ml) || 0;
+    const addedVanillaTeaMl = Number(body.added_vanilla_tea_ml) || 0;
+    const teaBroughtEntries = [
+      { label: "Jasmine", ml: addedJasmineTeaMl, matSearch: "Teh Jasmine" },
+      { label: "Vanilla", ml: addedVanillaTeaMl, matSearch: "Teh Vanilla" },
+    ];
+    for (const entry of teaBroughtEntries) {
+      if (entry.ml > 0) {
+        const teaMat = await prisma.rawMaterial.findFirst({
+          where: { name: { contains: entry.matSearch } },
+        });
+        if (teaMat) {
+          await prisma.stockTransferLog.create({
+            data: {
+              raw_material_id: teaMat.id,
+              from_location: "central",
+              to_location: resolvedOutletId,
+              quantity: entry.ml,
+              type: "opening_tea_brought",
+              notes: notes
+                ? `Bawa biang teh ${entry.label} saat buka shift (+${entry.ml} ml): ${notes}`
+                : `Bawa biang teh ${entry.label} saat buka shift (+${entry.ml} ml)`,
+            },
+          });
+        }
+      }
+    }
+
     // 3. Update status kedai: Buka Shift (Open), set cash float, dan rekam waktu opening
     const updatedOutlet = await prisma.outlet.update({
       where: { id: resolvedOutletId },

@@ -569,6 +569,8 @@ export default function PosTerminalPage() {
   const [openingCashFloat, setOpeningCashFloat] = useState<number>(0);
   const [openingStockValues, setOpeningStockValues] = useState<Record<string, number>>({});
   const [openingAddedSugarMl, setOpeningAddedSugarMl] = useState<number>(0);
+  const [openingBroughtJasmineMl, setOpeningBroughtJasmineMl] = useState<number>(0);
+  const [openingBroughtVanillaMl, setOpeningBroughtVanillaMl] = useState<number>(0);
   const [openingLoading, setOpeningLoading] = useState<boolean>(false);
   const [openingMessage, setOpeningMessage] = useState<string | null>(null);
 
@@ -577,9 +579,13 @@ export default function PosTerminalPage() {
     const currentOutlet = outlets.find((o) => o.id === activeId);
     setOpeningCashFloat(currentOutlet?.initial_cash || 0);
     setOpeningAddedSugarMl(0);
+    setOpeningBroughtJasmineMl(0);
+    setOpeningBroughtVanillaMl(0);
 
     const initialStocks: Record<string, number> = {};
     rawMaterials.forEach((rm) => {
+      const lower = rm.name.toLowerCase();
+      if (lower.includes("kantong teh") || lower.includes("krampul selasih")) return;
       initialStocks[rm.id] = rm.current_stock || 0;
     });
     setOpeningStockValues(initialStocks);
@@ -614,11 +620,21 @@ export default function PosTerminalPage() {
           cash_float: cashNum,
           stocks: stocksPayload,
           added_sugar_brought_ml: Number(openingAddedSugarMl) || 0,
+          added_jasmine_tea_ml: Number(openingBroughtJasmineMl) || 0,
+          added_vanilla_tea_ml: Number(openingBroughtVanillaMl) || 0,
         }),
       });
 
       const resJson = await res.json();
       if (res.ok) {
+        const extraTeaMl = (Number(openingBroughtJasmineMl) || 0) + (Number(openingBroughtVanillaMl) || 0);
+        if (extraTeaMl > 0) {
+          setBrewLiquidMl((prev) => {
+            const nextVal = prev + extraTeaMl;
+            localStorage.setItem("poci_brew_barrel_ml_" + selectedOutletId, String(nextVal));
+            return nextVal;
+          });
+        }
         setOpeningMessage("✅ " + resJson.message);
         loadData(selectedOutletId);
         try {
@@ -2272,7 +2288,7 @@ export default function PosTerminalPage() {
     if (!item.isPromoFree) return null;
     if (item.isRedeemedVoucher) {
       return (
-        <div className="mt-1 p-1 bg-emerald-50 border border-emerald-300 rounded text-[9px] text-emerald-950 flex items-center justify-between gap-1">
+        <div className="mt-1.5 p-1.5 bg-emerald-50 border border-emerald-300 rounded-lg text-xs text-emerald-950 flex items-center justify-between gap-2">
           <span className="truncate">🎟️ Kode: <strong>{item.voucherCode}</strong></span>
           <span className="text-emerald-700 font-bold shrink-0">🥤 Disajikan Fisik</span>
         </div>
@@ -2280,12 +2296,12 @@ export default function PosTerminalPage() {
     }
     if (item.isPromoVoucher) {
       return (
-        <div className="mt-1 p-1 bg-amber-50 border border-amber-300 rounded text-[9px] text-amber-900 flex items-center justify-between gap-1">
+        <div className="mt-1.5 p-1.5 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 flex items-center justify-between gap-2">
           <span className="truncate">🎟️ Kode: <strong>{item.voucherCode}</strong> (Struk)</span>
           <button
             type="button"
             onClick={() => togglePromoVoucherMode(item.id)}
-            className="text-emerald-700 font-bold underline shrink-0 hover:text-emerald-900 cursor-pointer"
+            className="text-emerald-700 font-extrabold underline shrink-0 hover:text-emerald-900 cursor-pointer"
           >
             Sajikan Fisik?
           </button>
@@ -2293,12 +2309,12 @@ export default function PosTerminalPage() {
       );
     }
     return (
-      <div className="mt-1 flex items-center justify-between text-[9px] text-emerald-800 gap-2">
+      <div className="mt-1.5 flex items-center justify-between text-xs text-emerald-800 gap-2">
         <span>🥤 Disajikan fisik sekarang</span>
         <button
           type="button"
           onClick={() => togglePromoVoucherMode(item.id)}
-          className="text-amber-800 font-bold underline shrink-0 hover:text-amber-950 cursor-pointer"
+          className="text-amber-800 font-extrabold underline shrink-0 hover:text-amber-950 cursor-pointer"
         >
           Ubah Jadi Voucher?
         </button>
@@ -2883,14 +2899,14 @@ export default function PosTerminalPage() {
                   setIsExpenseModalOpen(true);
                   loadTodayExpenses();
                 }}
-                className="col-span-2 sm:col-span-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-lg text-xs font-bold border border-amber-300 flex items-center justify-between sm:justify-start gap-2 transition cursor-pointer shadow-2xs"
+                className="col-span-2 sm:col-span-1 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-lg text-xs sm:text-sm font-bold border border-amber-300 flex items-center justify-between sm:justify-start gap-2 transition cursor-pointer shadow-2xs"
                 title="Catat pengeluaran tunai booth (Es, Gas, Galon, dll)"
               >
                 <span className="flex items-center gap-1.5">
-                  <Receipt className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  <Receipt className="w-4 h-4 text-amber-700 shrink-0" />
                   <span>Kas Keluar: <strong>Rp {todayExpenseTotal.toLocaleString("id-ID")}</strong></span>
                 </span>
-                <span className="text-[10px] text-amber-700 underline font-semibold sm:hidden">+ Beban</span>
+                <span className="text-xs text-amber-800 underline font-extrabold sm:hidden">+ Beban</span>
               </button>
             </div>
           </div>
@@ -3393,9 +3409,9 @@ export default function PosTerminalPage() {
                         </div>
                       </div>
 
-                      {/* Judul Minuman (Ukuran Lebih Besar & Tebal) */}
+                      {/* Judul Minuman (Ukuran Lebih Besar & Tebal untuk Tablet) */}
                       <h3
-                        className="font-extrabold text-xs xs:text-sm sm:text-base text-slate-900 leading-snug line-clamp-2 min-h-[2.4rem] flex items-center mb-1"
+                        className="font-extrabold text-sm sm:text-base lg:text-lg text-slate-900 leading-snug line-clamp-2 min-h-[2.6rem] flex items-center mb-1"
                         title={baseName}
                       >
                         {baseName}
@@ -3619,8 +3635,8 @@ export default function PosTerminalPage() {
                       {/* Porsi Gula Segmented Toggle (Ultra Ringkas 1 Baris - termasuk bonus promo fisik) */}
                       {!item.product.name.includes("Topping") && !item.isPromoVoucher && (
                         <div className="pt-1.5 border-t border-slate-100">
-                          <div className="flex items-center justify-between text-[10px] mb-1">
-                            <span className="text-slate-500 font-bold">Porsi Gula:</span>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-slate-600 font-bold">Porsi Gula:</span>
                             {showStepper ? (
                               <button
                                 type="button"
@@ -3632,7 +3648,7 @@ export default function PosTerminalPage() {
                                   });
                                   setSingleSugarLevel(item.id, item.sugarLevel || "normal");
                                 }}
-                                className="text-[9.5px] text-slate-500 hover:text-slate-800 font-bold underline cursor-pointer"
+                                className="text-xs text-slate-600 hover:text-slate-800 font-extrabold underline cursor-pointer"
                               >
                                 Samakan Semua
                               </button>
@@ -3640,7 +3656,7 @@ export default function PosTerminalPage() {
                               <button
                                 type="button"
                                 onClick={() => setSplitSugarItemIds((prev) => new Set(prev).add(item.id))}
-                                className="text-[9.5px] text-emerald-700 hover:text-emerald-900 font-bold underline cursor-pointer"
+                                className="text-xs text-emerald-700 hover:text-emerald-900 font-extrabold underline cursor-pointer"
                               >
                                 + Bagi Porsi?
                               </button>
@@ -3849,12 +3865,12 @@ export default function PosTerminalPage() {
                   </div>
                 )
               ) : (
-                <div className="p-1.5 bg-emerald-50/80 border border-emerald-200/90 rounded-xl flex items-center justify-between text-[11px] text-emerald-950 font-bold">
+                <div className="p-2 bg-emerald-50/80 border border-emerald-200/90 rounded-xl flex items-center justify-between text-xs text-emerald-950 font-bold">
                   <span className="flex items-center gap-1.5 truncate">
                     <span className="text-sm">🎟️</span>
                     <span className="truncate">Punya Voucher Promo Struk / Diskon?</span>
                   </span>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[9px] font-black shrink-0">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-black shrink-0">
                     Klaim Gratis
                   </span>
                 </div>
@@ -3872,18 +3888,18 @@ export default function PosTerminalPage() {
                       handleApplyPromoCode();
                     }
                   }}
-                  className="flex-1 px-2.5 py-1 text-[11px] border border-slate-300 rounded-lg uppercase font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
+                  className="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg uppercase font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
                 />
                 <button
                   type="button"
                   onClick={() => handleApplyPromoCode()}
-                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-[11px] font-bold transition shadow-xs cursor-pointer shrink-0"
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer shrink-0"
                 >
                   Terapkan
                 </button>
               </div>
               {promoMessage && (
-                <p className={`text-[10px] font-bold ${promoMessage.type === "success" ? "text-emerald-700" : "text-rose-600"}`}>
+                <p className={`text-xs font-bold ${promoMessage.type === "success" ? "text-emerald-700" : "text-rose-600"}`}>
                   {promoMessage.text}
                 </p>
               )}
@@ -4146,8 +4162,8 @@ export default function PosTerminalPage() {
                       {/* Baris 2: Pemilih Level Gula (termasuk bonus promo fisik) */}
                       {!item.product.name.includes("Topping") && !item.isPromoVoucher && (
                         <div className="pt-1.5 border-t border-slate-100">
-                          <div className="flex items-center justify-between text-[10px] mb-1">
-                            <span className="text-slate-500 font-bold">Porsi Gula:</span>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-slate-600 font-bold">Porsi Gula:</span>
                             {showStepper ? (
                               <button
                                 type="button"
@@ -4159,7 +4175,7 @@ export default function PosTerminalPage() {
                                   });
                                   setSingleSugarLevel(item.id, item.sugarLevel || "normal");
                                 }}
-                                className="text-[9.5px] text-slate-500 hover:text-slate-800 font-bold underline cursor-pointer"
+                                className="text-xs text-slate-600 hover:text-slate-800 font-extrabold underline cursor-pointer"
                               >
                                 Samakan Semua
                               </button>
@@ -4167,7 +4183,7 @@ export default function PosTerminalPage() {
                               <button
                                 type="button"
                                 onClick={() => setSplitSugarItemIds((prev) => new Set(prev).add(item.id))}
-                                className="text-[9.5px] text-emerald-700 hover:text-emerald-900 font-bold underline cursor-pointer"
+                                className="text-xs text-emerald-700 hover:text-emerald-900 font-extrabold underline cursor-pointer"
                               >
                                 + Bagi Porsi?
                               </button>
@@ -5339,7 +5355,12 @@ export default function PosTerminalPage() {
                 </div>
 
                 <div className="space-y-2">
-                  {rawMaterials.map((rm) => {
+                  {rawMaterials
+                    .filter((rm) => {
+                      const lower = rm.name.toLowerCase();
+                      return !lower.includes("kantong teh") && !lower.includes("krampul selasih");
+                    })
+                    .map((rm) => {
                     const currentVal = openingStockValues[rm.id] !== undefined
                       ? openingStockValues[rm.id]
                       : rm.current_stock || 0;
@@ -5383,6 +5404,85 @@ export default function PosTerminalPage() {
                       </div>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* BAGIAN 3: Tambahan Biang Teh yang Dibawa (Jasmine & Vanilla) */}
+              <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs sm:text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                    <span>🫖</span>
+                    <span>3. Tambahan Biang Teh yang Dibawa</span>
+                  </label>
+                  <span className="text-xs text-emerald-700 font-semibold">Opsional (ml)</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="bg-white p-3 rounded-xl border border-emerald-200 space-y-1.5">
+                    <label htmlFor="opening-jasmine-ml" className="text-xs font-bold text-slate-800 block">
+                      Biang Teh Jasmine (ml)
+                    </label>
+                    <input
+                      id="opening-jasmine-ml"
+                      name="openingBroughtJasmineMl"
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={openingBroughtJasmineMl}
+                      onChange={(e) => setOpeningBroughtJasmineMl(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      placeholder="0"
+                    />
+                    <div className="flex gap-1 flex-wrap">
+                      {[0, 1000, 2000, 4000, 8000].map((ml) => (
+                        <button
+                          key={`jas-${ml}`}
+                          type="button"
+                          onClick={() => setOpeningBroughtJasmineMl(ml)}
+                          className={`px-2 py-1 rounded text-xs font-bold border transition cursor-pointer ${
+                            openingBroughtJasmineMl === ml
+                              ? "bg-emerald-600 border-emerald-700 text-white"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-emerald-50"
+                          }`}
+                        >
+                          {ml === 0 ? "0" : `+${ml / 1000}L`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-3 rounded-xl border border-amber-200 space-y-1.5">
+                    <label htmlFor="opening-vanilla-ml" className="text-xs font-bold text-slate-800 block">
+                      Biang Teh Vanilla (ml)
+                    </label>
+                    <input
+                      id="opening-vanilla-ml"
+                      name="openingBroughtVanillaMl"
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={openingBroughtVanillaMl}
+                      onChange={(e) => setOpeningBroughtVanillaMl(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      placeholder="0"
+                    />
+                    <div className="flex gap-1 flex-wrap">
+                      {[0, 1000, 2000, 4000, 8000].map((ml) => (
+                        <button
+                          key={`van-${ml}`}
+                          type="button"
+                          onClick={() => setOpeningBroughtVanillaMl(ml)}
+                          className={`px-2 py-1 rounded text-xs font-bold border transition cursor-pointer ${
+                            openingBroughtVanillaMl === ml
+                              ? "bg-amber-500 border-amber-600 text-white"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50"
+                          }`}
+                        >
+                          {ml === 0 ? "0" : `+${ml / 1000}L`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
 
