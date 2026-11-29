@@ -4795,7 +4795,7 @@ export default function PosTerminalPage() {
                       </div>
 
                       <p className="text-xs text-slate-500 mt-3 font-medium">
-                        Tunjukkan QRIS ini kepada pelanggan di {currentOutletObj?.name}.
+                        Tunjukkan QRIS code untuk pembayaran, tunggu sampai customer memberikan bukti selesai transfer, FOTO bukti transfer dan akses button dibawah.
                       </p>
                     </div>
                   ) : (
@@ -4985,7 +4985,7 @@ export default function PosTerminalPage() {
                       ) : paymentMethod === "QRIS" ? (
                         <>
                           <CheckCircle2 className="w-5 h-5" />
-                          <span>Simulasi Pelanggan Sukses Scan QRIS</span>
+                          <span>Klik button ini SETELAH FOTO BUKTI TRANSFER</span>
                         </>
                       ) : rawCash === 0 ? (
                         <>
