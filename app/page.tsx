@@ -919,8 +919,6 @@ export default function PosTerminalPage() {
     >();
 
     for (const p of products) {
-      if (p.name === "Extra Creamy Topping") continue;
-
       const isReg = /\((reguler|regular)\)/i.test(p.name);
       const isJum = /\(jumbo\)/i.test(p.name);
 
@@ -992,11 +990,6 @@ export default function PosTerminalPage() {
 
     return items;
   }, [products]);
-
-  const toppingProduct = useMemo(
-    () => products.find((p) => p.name === "Extra Creamy Topping"),
-    [products]
-  );
 
   const filteredFlavors = useMemo(() => {
     return groupedFlavors.filter((item) => {
@@ -1768,7 +1761,7 @@ export default function PosTerminalPage() {
   }, 0);
 
   const totalCupsCount = cart.reduce(
-    (sum, item) => (item.product.name !== "Extra Creamy Topping" ? sum + item.quantity : sum),
+    (sum, item) => (!item.product.name.includes("Topping") ? sum + item.quantity : sum),
     0
   );
 

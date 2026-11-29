@@ -11,8 +11,6 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "kantong teh": 6000, // Rp 6.000 / kantong jumbo (32 cup)
   "gula cair": 14, // Rp 14 / ml (~Rp 697 / porsi 50ml)
   "liquid tea premix": 12, // Rp 12 / ml (Rp 12.000 / liter)
-  "sachet extra creamy": 1000, // Rp 1.000 / sachet
-  "extra creamy foam": 1000,
 
   // 15 Varian Sachet Resmi Vendor Teh Poci (Sesuai Daftar Resmi Vendor)
   "poci mix apple 3g": 850,
