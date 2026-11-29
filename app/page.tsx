@@ -5976,7 +5976,7 @@ export default function PosTerminalPage() {
             <div className="mt-4 space-y-4">
               {/* Kalkulasi Potong Gula Pasir & Tambah Sirup */}
               {(() => {
-                const pendingGulaPasirUsed = Math.round((sugarRefillPendingAmount / 1600) * 1000);
+                const pendingGulaPasirUsed = Math.round(sugarRefillPendingAmount);
                 const sisaGulaPasir = Math.max(0, availableGulaPasirStockGram - pendingGulaPasirUsed);
                 const isPasirKurang = availableGulaPasirStockGram < pendingGulaPasirUsed;
 
