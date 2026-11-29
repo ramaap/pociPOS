@@ -228,6 +228,7 @@ export default function PosTerminalPage() {
   const [autoPrintReceipt, setAutoPrintReceipt] = useState<boolean>(false);
   const [autoCloseSeconds, setAutoCloseSeconds] = useState<number | null>(null);
   const [isTimerPaused, setIsTimerPaused] = useState<boolean>(false);
+  const [orderPrepOverlayReceipt, setOrderPrepOverlayReceipt] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
     setIsPantunCollapsed(localStorage.getItem("poci_pantun_collapsed") === "true");
@@ -2301,6 +2302,9 @@ export default function PosTerminalPage() {
   }, [checkoutSuccess, completedReceipt, autoPrintReceipt]);
 
   const handleFinishTransaction = () => {
+    if (completedReceipt) {
+      setOrderPrepOverlayReceipt(completedReceipt);
+    }
     setIsCheckoutModalOpen(false);
     setCheckoutSuccess(false);
     setCompletedReceipt(null);
@@ -6375,6 +6379,124 @@ export default function PosTerminalPage() {
           <div style={{ textAlign: "center", fontSize: "9px", marginTop: "4px" }}>
             <div>Terima Kasih Atas Kunjungan Anda!</div>
             <div>Follow IG: @yatehpoci</div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* LANDING PAGE DETAIL PESANAN SETELAH STRUK SELESAI TER-PRINT    */}
+      {/* Memblokir POS hingga karyawan menekan tombol Tutup & Lanjut    */}
+      {/* ============================================================== */}
+      {orderPrepOverlayReceipt && (
+        <div
+          className="fixed inset-0 z-[90] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Detail Pesanan Untuk Dibuat"
+        >
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[94vh] flex flex-col shadow-2xl border-2 border-emerald-500 overflow-hidden animate-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-800 text-white px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <div className="text-xs sm:text-sm font-bold uppercase tracking-wider text-emerald-200">
+                  Struk Tercetak · Detail Racikan Pesanan
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black tracking-tight mt-0.5">
+                  Order {orderPrepOverlayReceipt.orderId}
+                </h2>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="px-3 py-1 rounded-full bg-white/20 text-white text-sm sm:text-base font-extrabold">
+                  {orderPrepOverlayReceipt.paymentMethod}
+                </div>
+                <div className="text-xs sm:text-sm text-emerald-100 font-mono mt-1">
+                  {orderPrepOverlayReceipt.items.reduce((s, it) => s + it.quantity, 0)} Item
+                </div>
+              </div>
+            </div>
+
+            {/* Legenda Warna Gula */}
+            <div className="px-5 py-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs sm:text-sm font-extrabold shrink-0">
+              <span className="text-slate-600 mr-1">Warna Gula:</span>
+              <span className="px-2.5 py-1 rounded-lg bg-rose-600 text-white">FULL SUGAR (50ml)</span>
+              <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950">LESS SUGAR (20ml)</span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white">TAWAR (0ml)</span>
+            </div>
+
+            {/* Daftar Item Pesanan (Font Besar & Jelas) */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3.5 bg-slate-50">
+              {orderPrepOverlayReceipt.items.map((item, idx) => {
+                const isVoucher = item.name.includes("[VOUCHER STRUK]");
+                const isTawar = item.name.includes("(Tawar)");
+                const isLess = item.name.includes("(Less Sugar)");
+                const isTopping = item.name.includes("Topping");
+
+                const cleanName = item.name
+                  .replace(" (Tawar)", "")
+                  .replace(" (Less Sugar)", "")
+                  .replace(" [VOUCHER STRUK]", "")
+                  .replace(" [PROMO GRATIS]", "");
+
+                const sugarBadge = isVoucher
+                  ? { label: "🎟️ VOUCHER STRUK (TIDAK DISEDUH)", cls: "bg-indigo-600 text-white", card: "bg-indigo-50 border-indigo-300" }
+                  : isTopping
+                  ? { label: "TOPPING TAMBAHAN", cls: "bg-slate-700 text-white", card: "bg-white border-slate-300" }
+                  : isTawar
+                  ? { label: "TAWAR · 0 ml Gula", cls: "bg-emerald-600 text-white", card: "bg-emerald-50 border-emerald-400" }
+                  : isLess
+                  ? { label: "LESS SUGAR · 20 ml Gula", cls: "bg-amber-400 text-slate-950", card: "bg-amber-50 border-amber-400" }
+                  : { label: "FULL SUGAR · Normal 50 ml", cls: "bg-rose-600 text-white", card: "bg-rose-50 border-rose-400" };
+
+                return (
+                  <div
+                    key={idx}
+                    className={`p-4 sm:p-5 rounded-2xl border-2 shadow-sm flex items-start justify-between gap-4 ${sugarBadge.card}`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`px-3 py-1 rounded-xl text-sm sm:text-base font-black tracking-wide shadow-xs ${sugarBadge.cls}`}>
+                          {sugarBadge.label}
+                        </span>
+                        {item.name.includes("[PROMO GRATIS]") && (
+                          <span className="px-2.5 py-1 rounded-xl bg-amber-500 text-white text-xs sm:text-sm font-black">
+                            PROMO GRATIS
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="text-xl sm:text-2xl font-black text-slate-900 leading-snug">
+                        {cleanName}
+                      </h3>
+
+                      {item.notes && (
+                        <div className="inline-block px-3 py-1.5 rounded-xl bg-sky-100 border border-sky-300 text-sky-950 text-sm sm:text-base font-bold">
+                          📝 Catatan: {item.notes}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="shrink-0 flex flex-col items-center justify-center bg-white border-2 border-slate-300 rounded-2xl px-4 py-2.5 min-w-[74px] shadow-xs">
+                      <span className="text-xs font-bold text-slate-500 uppercase">Qty</span>
+                      <span className="text-3xl sm:text-4xl font-black font-mono text-slate-900 leading-none mt-0.5">
+                        {item.quantity}x
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Footer Wajib Ditutup Sebelum Order Selanjutnya */}
+            <div className="p-4 sm:p-5 bg-white border-t border-slate-200 shrink-0">
+              <button
+                type="button"
+                onClick={() => setOrderPrepOverlayReceipt(null)}
+                className="w-full py-4 px-6 rounded-2xl bg-slate-900 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-base sm:text-xl shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
+                <span>Tutup &amp; Lanjut Order Berikutnya</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

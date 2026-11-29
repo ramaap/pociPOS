@@ -22,10 +22,20 @@ export async function POST(req: Request) {
       actual_cup_reg,
       actual_cup_jumbo,
       actual_liquid_ml,
+      actual_jasmine_ml,
+      actual_vanilla_ml,
+      actual_jasmine_sachet,
+      actual_vanilla_sachet,
       actual_sugar_ml = 0,
       actual_cash = 0,
       notes = "",
     } = body;
+
+    const resolvedLiquidMl =
+      typeof actual_liquid_ml === "number"
+        ? actual_liquid_ml
+        : (typeof actual_jasmine_ml === "number" ? actual_jasmine_ml : 0) +
+          (typeof actual_vanilla_ml === "number" ? actual_vanilla_ml : 0);
 
     if (!outlet_id) {
       return NextResponse.json({ error: "Outlet ID wajib dipilih." }, { status: 400 });
@@ -34,10 +44,9 @@ export async function POST(req: Request) {
     if (
       typeof actual_cup_reg !== "number" ||
       typeof actual_cup_jumbo !== "number" ||
-      typeof actual_liquid_ml !== "number" ||
+      resolvedLiquidMl < 0 ||
       actual_cup_reg < 0 ||
       actual_cup_jumbo < 0 ||
-      actual_liquid_ml < 0 ||
       (typeof actual_sugar_ml === "number" && actual_sugar_ml < 0) ||
       (typeof actual_cash === "number" && actual_cash < 0)
     ) {
@@ -117,7 +126,7 @@ export async function POST(req: Request) {
     const discrepancyCupReg = actual_cup_reg - systemExpectedCupReg;
     const discrepancyCupJumbo = actual_cup_jumbo - systemExpectedCupJumbo;
     const totalDiscrepancyCup = discrepancyCupReg + discrepancyCupJumbo;
-    const discrepancyLiquid = actual_liquid_ml - systemExpectedLiquid;
+    const discrepancyLiquid = resolvedLiquidMl - systemExpectedLiquid;
     const discrepancySugar = sugarMl - systemExpectedSugar;
 
     // 5. Logika Flagging & Denda
@@ -125,7 +134,7 @@ export async function POST(req: Request) {
     const missingJumboCups = discrepancyCupJumbo < 0 ? Math.abs(discrepancyCupJumbo) : 0;
     const isTheftFlag = missingRegCups > 0 || missingJumboCups > 0 || discrepancyCash < 0;
 
-    const liquidDeficit = systemExpectedLiquid - actual_liquid_ml;
+    const liquidDeficit = systemExpectedLiquid - resolvedLiquidMl;
     const isWasteFlag =
       systemExpectedLiquid > 0 &&
       liquidDeficit > 0 &&
@@ -136,13 +145,22 @@ export async function POST(req: Request) {
     const cashShortageDebt = discrepancyCash < 0 ? Math.abs(discrepancyCash) : 0;
     const employeeDebt = cupShortageDebt + cashShortageDebt;
 
+    const extraClosingBreakdown =
+      typeof actual_jasmine_ml === "number" ||
+      typeof actual_vanilla_ml === "number" ||
+      typeof actual_jasmine_sachet === "number" ||
+      typeof actual_vanilla_sachet === "number"
+        ? `[Stok Penutupan] Biang Jasmine: ${actual_jasmine_ml ?? 0} ml, Biang Vanilla: ${actual_vanilla_ml ?? 0} ml | Sachet Jasmine Jumbo: ${actual_jasmine_sachet ?? 0}, Sachet Vanilla Jumbo: ${actual_vanilla_sachet ?? 0}`
+        : "";
+    const mergedNotes = [notes, extraClosingBreakdown].filter(Boolean).join(" | ") || null;
+
     // 6. Simpan Catatan Shift Closing Spesifik Outlet
     const closingRecord = await prisma.shiftClosing.create({
       data: {
         outlet_id,
         actual_cup_reg: Math.round(actual_cup_reg),
         actual_cup_jumbo: Math.round(actual_cup_jumbo),
-        actual_liquid_ml: actual_liquid_ml,
+        actual_liquid_ml: resolvedLiquidMl,
         actual_sugar_ml: sugarMl,
         actual_cash: cashActualNum,
         system_expected_cup_reg: systemExpectedCupReg,
@@ -159,7 +177,7 @@ export async function POST(req: Request) {
         theft_flag: isTheftFlag,
         waste_flag: isWasteFlag,
         employee_debt: employeeDebt,
-        notes: notes || null,
+        notes: mergedNotes,
       },
     });
 
@@ -179,7 +197,7 @@ export async function POST(req: Request) {
     if (liquidStock) {
       await prisma.boothStock.update({
         where: { id: liquidStock.id },
-        data: { current_stock: actual_liquid_ml },
+        data: { current_stock: resolvedLiquidMl },
       });
     }
     if (sugarStock) {
@@ -187,6 +205,26 @@ export async function POST(req: Request) {
         where: { id: sugarStock.id },
         data: { current_stock: sugarMl },
       });
+    }
+    if (typeof actual_jasmine_sachet === "number") {
+      const jasmineMat = await prisma.rawMaterial.findFirst({ where: { name: { contains: "Teh Jasmine Jumbo" } } });
+      if (jasmineMat) {
+        await prisma.boothStock.upsert({
+          where: { outlet_id_raw_material_id: { outlet_id, raw_material_id: jasmineMat.id } },
+          update: { current_stock: actual_jasmine_sachet },
+          create: { outlet_id, raw_material_id: jasmineMat.id, current_stock: actual_jasmine_sachet },
+        });
+      }
+    }
+    if (typeof actual_vanilla_sachet === "number") {
+      const vanillaMat = await prisma.rawMaterial.findFirst({ where: { name: { contains: "Teh Vanilla Jumbo" } } });
+      if (vanillaMat) {
+        await prisma.boothStock.upsert({
+          where: { outlet_id_raw_material_id: { outlet_id, raw_material_id: vanillaMat.id } },
+          update: { current_stock: actual_vanilla_sachet },
+          create: { outlet_id, raw_material_id: vanillaMat.id, current_stock: actual_vanilla_sachet },
+        });
+      }
     }
 
     // 7. Tandai Shift Kedai Selesai Ditutup (Closed)
