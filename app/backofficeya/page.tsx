@@ -599,10 +599,16 @@ export default function AdminDashboardPage() {
   const getDefaultHppTemplate = (product: any): HppComponentItem[] => {
     const isReg = product.name?.toLowerCase().includes("reguler");
     const pNameLower = product.name?.toLowerCase() || "";
+    const isCoffeeMenu =
+      pNameLower.includes("cappuccino") ||
+      pNameLower.includes("aren latte") ||
+      pNameLower.includes("coconut latte") ||
+      pNameLower.includes("kopi") ||
+      pNameLower.includes("coffee");
 
     if (isReg) {
       const items: HppComponentItem[] = [
-        { name: "Poci Jasmine Kantong (180ml)", cost: 170 },
+        ...(isCoffeeMenu ? [] : [{ name: "Poci Jasmine Kantong (180ml)", cost: 170 }]),
         { name: "Gula Pasir Rose Brand (40ml)", cost: 558 },
         { name: "Cup Es Teh Reguler Poci", cost: 600 },
         { name: "Sedotan Poci Single Wrap", cost: 93 },
@@ -623,7 +629,7 @@ export default function AdminDashboardPage() {
       return items;
     } else {
       const items: HppComponentItem[] = [
-        { name: "Poci Jasmine Kantong Jumbo", cost: 188 },
+        ...(isCoffeeMenu ? [] : [{ name: "Poci Jasmine Kantong Jumbo", cost: 188 }]),
         { name: "Gula Pasir Rose Brand (1 kg)", cost: 697 },
         { name: "Cup Es Teh 22 oz Poci", cost: 800 },
         { name: "Sedotan Poci Single Wrap", cost: 93 },

@@ -338,11 +338,23 @@ export default function PosTerminalPage() {
 
   // Helper kalkulasi penggunaan cairan teh per cup: Reguler = 180 ml, Jumbo = 200 ml, Topping = 0 ml
   // Catatan: Item bertanda isPromoVoucher tidak memotong cairan teh saat ini karena dicetak jadi voucher klaim nanti.
+  const isNonTeaBeverage = (name: string) => {
+    const pName = name.toLowerCase();
+    return (
+      pName.includes("topping") ||
+      pName.includes("cappuccino") ||
+      pName.includes("aren latte") ||
+      pName.includes("coconut latte") ||
+      pName.includes("kopi") ||
+      pName.includes("coffee")
+    );
+  };
+
   const calculateCartTeaLiquid = (items: CartItem[]) => {
     return items.reduce((sum, item) => {
       if (item.isPromoVoucher) return sum;
+      if (isNonTeaBeverage(item.product.name)) return sum;
       const pName = item.product.name.toLowerCase();
-      if (pName.includes("topping")) return sum;
       const mlPerCup = pName.includes("reguler") ? 180 : 200;
       return sum + mlPerCup * item.quantity;
     }, 0);
@@ -1160,10 +1172,9 @@ export default function PosTerminalPage() {
       return { canAdd: false, reason: `Menu "${product.name}" dinonaktifkan di kedai ini.` };
     }
 
-    // 1. Cek Ketersediaan Cairan Teh di Dispenser Barrel (Reguler: 180 ml, Jumbo / Varian: 200 ml, Topping: 0 ml)
+    // 1. Cek Ketersediaan Cairan Teh di Dispenser Barrel (Reguler: 180 ml, Jumbo / Varian: 200 ml, Topping & Menu Kopi: 0 ml)
     const pName = product.name.toLowerCase();
-    const isTopping = pName.includes("topping");
-    if (!isTopping) {
+    if (!isNonTeaBeverage(product.name)) {
       const teaPerCup = pName.includes("reguler") ? 180 : 200;
       const additionalTeaNeeded = teaPerCup * delta;
       const currentTeaInCart = calculateCartTeaLiquid(cart);
