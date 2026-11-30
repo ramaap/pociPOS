@@ -50,6 +50,7 @@ import {
   getPendingTransactions,
   saveOfflineTransaction,
   syncPendingTransactions,
+  removePendingTransaction,
 } from "@/lib/offline-sync";
 import {
   ReceiptData,
@@ -166,6 +167,8 @@ export default function PosTerminalPage() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [syncErrorMessage, setSyncErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isMobileOperasionalOpen, setIsMobileOperasionalOpen] = useState<boolean>(false);
 
@@ -229,6 +232,59 @@ export default function PosTerminalPage() {
   const [autoCloseSeconds, setAutoCloseSeconds] = useState<number | null>(null);
   const [isTimerPaused, setIsTimerPaused] = useState<boolean>(false);
   const [orderPrepOverlayReceipt, setOrderPrepOverlayReceipt] = useState<ReceiptData | null>(null);
+
+  // Helper untuk menyimpan/membersihkan landing page racikan pesanan ke storage agar tahan crash WebView
+  const updateOrderPrepOverlay = (receipt: ReceiptData | null) => {
+    setOrderPrepOverlayReceipt(receipt);
+    try {
+      if (receipt) {
+        localStorage.setItem("poci_order_prep_overlay", JSON.stringify(receipt));
+      } else {
+        localStorage.removeItem("poci_order_prep_overlay");
+      }
+    } catch {}
+  };
+
+  // Restore orderPrepOverlay dari localStorage saat page reload / restart dari crash
+  useEffect(() => {
+    try {
+      const savedOverlay = localStorage.getItem("poci_order_prep_overlay");
+      if (savedOverlay) {
+        const parsed = JSON.parse(savedOverlay);
+        if (parsed && parsed.orderId) {
+          setOrderPrepOverlayReceipt(parsed);
+        }
+      }
+    } catch {}
+  }, []);
+
+  // Draft Cart persistence per outlet
+  const isInitialCartLoadRef = useRef(false);
+
+  useEffect(() => {
+    if (!selectedOutletId) return;
+    try {
+      const saved = localStorage.getItem(`poci_draft_cart_${selectedOutletId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setCart(parsed);
+        }
+      }
+    } catch {}
+    isInitialCartLoadRef.current = true;
+  }, [selectedOutletId]);
+
+  useEffect(() => {
+    if (!selectedOutletId || !isInitialCartLoadRef.current) return;
+    try {
+      if (cart.length > 0) {
+        localStorage.setItem(`poci_draft_cart_${selectedOutletId}`, JSON.stringify(cart));
+      } else {
+        localStorage.removeItem(`poci_draft_cart_${selectedOutletId}`);
+      }
+    } catch {}
+  }, [cart, selectedOutletId]);
 
   useEffect(() => {
     setIsPantunCollapsed(localStorage.getItem("poci_pantun_collapsed") === "true");
@@ -885,14 +941,36 @@ export default function PosTerminalPage() {
   };
 
   const handleSync = async () => {
-    if (!navigator.onLine) return;
-    const { syncedCount } = await syncPendingTransactions();
-    const remaining = getPendingTransactions().length;
-    setPendingSyncCount(remaining);
-    if (syncedCount > 0) {
-      loadData();
+    if (!navigator.onLine || isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const { syncedCount } = await syncPendingTransactions();
+      const pending = getPendingTransactions();
+      setPendingSyncCount(pending.length);
+      if (pending.length > 0 && pending[0].lastError) {
+        setSyncErrorMessage(pending[0].lastError);
+      } else {
+        setSyncErrorMessage(null);
+      }
+      if (syncedCount > 0) {
+        loadData();
+      }
+    } catch (e: any) {
+      setSyncErrorMessage(e?.message || "Gagal sinkronisasi");
+    } finally {
+      setIsSyncing(false);
     }
   };
+
+  // Auto-retry sync setiap 30 detik jika ada transaksi offline yang tertunda
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof window !== "undefined" && navigator.onLine && getPendingTransactions().length > 0) {
+        handleSync();
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [isSyncing]);
 
   useEffect(() => {
     const savedOutlet =
@@ -1880,8 +1958,6 @@ export default function PosTerminalPage() {
     };
 
     startTransition(async () => {
-      const totalCartCups = expandedCart.reduce((acc, curr) => acc + curr.quantity, 0);
-      // Cup berbayar yang memenuhi syarat capaian target karyawan (promo gratis / voucher dikecualikan)
       const targetEligibleCups = expandedCart
         .filter((i) => !i.isPromoFree && !i.isPromoVoucher && (i.product?.price || 0) > 0)
         .reduce((acc, curr) => acc + curr.quantity, 0);
@@ -1906,37 +1982,52 @@ export default function PosTerminalPage() {
           notes: `Voucher promo order ${orderNumber}`,
         }));
 
-      if (!isOnline) {
-        saveOfflineTransaction({
-          outletId: selectedOutletId,
-          items: expandedCart.map((i) => {
-            const sugarLabel =
-              i.product.name.includes("Topping")
-                ? ""
-                : i.sugarLevel === "tawar"
-                ? " (Tawar)"
-                : i.sugarLevel === "less"
-                ? " (Less Sugar)"
-                : "";
-            const promoLabel = i.isPromoVoucher
-              ? " [VOUCHER STRUK]"
-              : i.isPromoFree
-              ? " [PROMO GRATIS]"
-              : "";
-            const effectivePrice = i.isPromoFree ? 0 : i.product.price;
-            return {
-              productId: i.product.id,
-              productName: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
-              quantity: i.quantity,
-              price: effectivePrice,
-              sugarLevel: i.sugarLevel || "normal",
-              isPromoFree: !!i.isPromoFree,
-            };
-          }),
-          paymentMethod,
-          totalAmount,
-        });
+      // WRITE-AHEAD PERSISTENCE:
+      // Simpan langsung ke antrean offline sebelum network call untuk menjamin zero data loss
+      const txOfflineId = `tx_${selectedOutletId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const offlineItems = expandedCart.map((i) => {
+        const sugarLabel =
+          i.product.name.includes("Topping")
+            ? ""
+            : i.sugarLevel === "tawar"
+            ? " (Tawar)"
+            : i.sugarLevel === "less"
+            ? " (Less Sugar)"
+            : "";
+        const promoLabel = i.isPromoVoucher
+          ? " [VOUCHER STRUK]"
+          : i.isPromoFree
+          ? " [PROMO GRATIS]"
+          : "";
+        const effectivePrice = i.isPromoFree ? 0 : i.product.price;
+        return {
+          productId: i.product.id,
+          productName: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
+          quantity: i.quantity,
+          price: effectivePrice,
+          sugarLevel: i.sugarLevel || "normal",
+          isPromoFree: !!i.isPromoFree,
+          isPromoVoucher: !!i.isPromoVoucher,
+          voucherCode: i.voucherCode,
+          notes: i.notes?.trim() || undefined,
+        };
+      });
 
+      saveOfflineTransaction({
+        offlineId: txOfflineId,
+        outletId: selectedOutletId,
+        items: offlineItems,
+        paymentMethod,
+        totalAmount,
+        issuedVouchers: issuedVouchers.length > 0 ? issuedVouchers : undefined,
+        redeemedVoucherCode: redeemedVoucherCode || undefined,
+        notes: `Order ${orderNumber}`,
+      }, txOfflineId);
+
+      // Hapus draft keranjang aktif karena transaksi sudah tersimpan di queue
+      localStorage.removeItem(`poci_draft_cart_${selectedOutletId}`);
+
+      const applyLocalSuccessState = (isOfflineMode: boolean, deductions: any[] = []) => {
         if (paymentMethod === "Cash") {
           setTodayCashIn((prev) => {
             const updated = prev + totalAmount;
@@ -1951,7 +2042,11 @@ export default function PosTerminalPage() {
           return updated;
         });
         setPendingSyncCount(getPendingTransactions().length);
-        setCompletedReceipt(receiptToPrint);
+        setLastDeductions(deductions);
+        setCompletedReceipt({
+          ...receiptToPrint,
+          isOffline: isOfflineMode,
+        });
         setCheckoutSuccess(true);
         setAutoCloseSeconds(5);
         setIsTimerPaused(false);
@@ -1960,8 +2055,16 @@ export default function PosTerminalPage() {
         setPromoMessage(null);
         setRedeemedVoucherCode(null);
         setIsMobileCartOpen(false);
+      };
+
+      if (!isOnline) {
+        applyLocalSuccessState(true);
         return;
       }
+
+      // AbortController dengan batas timeout 8.000 ms agar kasir tidak terhenti saat koneksi hang
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       try {
         const res = await fetch("/api/checkout", {
@@ -1973,34 +2076,17 @@ export default function PosTerminalPage() {
             paymentMethod,
             issuedVouchers: issuedVouchers.length > 0 ? issuedVouchers : undefined,
             redeemedVoucherCode: redeemedVoucherCode || undefined,
+            offlineId: txOfflineId,
           }),
+          signal: controller.signal,
         });
+        clearTimeout(timeoutId);
 
-        const data = await res.json();
         if (res.ok) {
-          if (paymentMethod === "Cash") {
-            setTodayCashIn((prev) => {
-              const updated = prev + totalAmount;
-              localStorage.setItem("cached_poci_today_cash_in_" + selectedOutletId, String(updated));
-              return updated;
-            });
-          }
-          deductBrewLiquidForCart(cart);
-          setTodayCupsSold((prev) => {
-            const updated = prev + targetEligibleCups;
-            localStorage.setItem("cached_poci_today_cups_" + selectedOutletId, String(updated));
-            return updated;
-          });
-          setLastDeductions(data.inventoryDeductions || []);
-          setCompletedReceipt(receiptToPrint);
-          setCheckoutSuccess(true);
-          setAutoCloseSeconds(5);
-          setIsTimerPaused(false);
-          setCart([]);
-          setIsPromoApplied(false);
-          setPromoMessage(null);
-          setRedeemedVoucherCode(null);
-          setIsMobileCartOpen(false);
+          // Berhasil tersinkron langsung ke server -> hapus dari antrean offline
+          removePendingTransaction(txOfflineId);
+          const data = await res.json();
+          applyLocalSuccessState(false, data.inventoryDeductions || []);
           loadData();
           try {
             localStorage.setItem("poci_sync_event", String(Date.now()));
@@ -2008,7 +2094,15 @@ export default function PosTerminalPage() {
             ch.postMessage({ type: "TRANSACTION_COMPLETED", timestamp: Date.now() });
             ch.close();
           } catch {}
+        } else if (res.status >= 500) {
+          // Server error (500 / 502 / 503 / SQLite busy) -> Transaksi tetap aman di antrean offline
+          console.warn("Server 5xx error, keeping in offline queue:", res.status);
+          applyLocalSuccessState(true);
         } else {
+          // Client error (400, 422, dll) -> Batalkan antrean offline dan tampilkan error
+          removePendingTransaction(txOfflineId);
+          setPendingSyncCount(getPendingTransactions().length);
+          const data = await res.json();
           const errMsg = data.error || "Gagal checkout transaksi.";
           if (data.problematicProductIds && Array.isArray(data.problematicProductIds) && data.problematicProductIds.length > 0) {
             const shouldRemove = confirm(
@@ -2021,47 +2115,11 @@ export default function PosTerminalPage() {
             alert(errMsg);
           }
         }
-      } catch {
-        saveOfflineTransaction({
-          outletId: selectedOutletId,
-          items: expandedCart.map((i) => {
-            const sugarLabel =
-              i.product.name.includes("Topping")
-                ? ""
-                : i.sugarLevel === "tawar"
-                ? " (Tawar)"
-                : i.sugarLevel === "less"
-                ? " (Less Sugar)"
-                : "";
-            const promoLabel = i.isPromoFree ? " [PROMO GRATIS]" : "";
-            const effectivePrice = i.isPromoFree ? 0 : i.product.price;
-            return {
-              productId: i.product.id,
-              productName: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
-              quantity: i.quantity,
-              price: effectivePrice,
-              sugarLevel: i.sugarLevel || "normal",
-              isPromoFree: !!i.isPromoFree,
-            };
-          }),
-          paymentMethod,
-          totalAmount,
-        });
-        deductBrewLiquidForCart(cart);
-        setTodayCupsSold((prev) => {
-          const updated = prev + targetEligibleCups;
-          localStorage.setItem("cached_poci_today_cups_" + selectedOutletId, String(updated));
-          return updated;
-        });
-        setPendingSyncCount(getPendingTransactions().length);
-        setCompletedReceipt(receiptToPrint);
-        setCheckoutSuccess(true);
-        setAutoCloseSeconds(5);
-        setIsTimerPaused(false);
-        setCart([]);
-        setIsPromoApplied(false);
-        setPromoMessage(null);
-        setIsMobileCartOpen(false);
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        // Timeout atau koneksi putus -> Transaksi sudah ada di antrean offline, lanjut cetak nota offline
+        console.warn("Network request failed or timed out, keeping in offline queue:", err);
+        applyLocalSuccessState(true);
       }
     });
   };
@@ -2303,7 +2361,7 @@ export default function PosTerminalPage() {
 
   const handleFinishTransaction = () => {
     if (completedReceipt) {
-      setOrderPrepOverlayReceipt(completedReceipt);
+      updateOrderPrepOverlay(completedReceipt);
     }
     setIsCheckoutModalOpen(false);
     setCheckoutSuccess(false);
@@ -2547,7 +2605,7 @@ export default function PosTerminalPage() {
             <>
               {/* Backdrop klik di luar untuk menutup */}
               <div
-                className="fixed inset-0 bg-black/60 z-40 backdrop-blur-xs transition-opacity lg:hidden"
+                className="fixed inset-0 bg-black/75 z-40 transition-opacity lg:hidden"
                 onClick={() => setIsMobileOperasionalOpen(false)}
               />
               <div className="absolute top-full left-0 right-0 mx-2.5 mt-2 bg-white rounded-2xl shadow-2xl border-2 border-emerald-600 z-50 p-3.5 space-y-2 text-slate-800 lg:hidden animate-in fade-in slide-in-from-top-2 duration-150">
@@ -2783,7 +2841,33 @@ export default function PosTerminalPage() {
         </div>
       </header>
 
-{/* Main Container */}
+      {/* Offline Pending Sync Warning Banner */}
+      {pendingSyncCount > 0 && (
+        <div className="bg-amber-400 text-slate-950 px-3 sm:px-6 py-2.5 border-b-2 border-amber-500 shadow-md flex flex-wrap items-center justify-between gap-2.5 z-20 sticky top-0 lg:top-[68px]">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold min-w-0">
+            <AlertTriangle className="w-5 h-5 text-slate-950 shrink-0 animate-bounce" />
+            <span className="truncate">
+              Ada <strong>{pendingSyncCount} transaksi</strong> tersimpan di memori offline tablet (belum tersinkron ke server).
+            </span>
+            {syncErrorMessage && (
+              <span className="text-[11px] font-medium text-rose-950 bg-amber-300 px-2 py-0.5 rounded border border-amber-600 truncate max-w-xs sm:max-w-md">
+                Info: {syncErrorMessage}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={isSyncing}
+            className="px-3.5 py-1.5 bg-slate-950 hover:bg-slate-900 active:scale-95 text-amber-300 text-xs font-black rounded-xl shadow flex items-center gap-2 shrink-0 cursor-pointer disabled:opacity-50 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+            <span>{isSyncing ? "Menyinkronkan..." : "Sync Sekarang"}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-2.5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-6 pb-28 lg:pb-6">
         {/* Left Column: Menu Catalog */}
         <div className="lg:col-span-8 flex flex-col space-y-3 sm:space-y-4">
@@ -3114,7 +3198,7 @@ export default function PosTerminalPage() {
             <div className="rounded-2xl p-3.5 sm:p-4 border bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white border-rose-500 shadow-lg shadow-rose-600/30 ring-2 ring-rose-400 transition-all animate-in fade-in slide-in-from-top-2">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center text-2xl shrink-0 border border-white/30 shadow-inner">
+                  <div className="w-10 h-10 rounded-xl bg-white/25 flex items-center justify-center text-2xl shrink-0 border border-white/40 shadow-inner">
                     🫖
                   </div>
                   <div className="min-w-0">
@@ -3242,7 +3326,7 @@ export default function PosTerminalPage() {
             <div className="rounded-2xl p-3.5 sm:p-4 border bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white border-rose-500 shadow-lg shadow-rose-600/30 ring-2 ring-rose-400 transition-all animate-in fade-in slide-in-from-top-2">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center text-2xl shrink-0 border border-white/30 shadow-inner">
+                  <div className="w-10 h-10 rounded-xl bg-white/25 flex items-center justify-center text-2xl shrink-0 border border-white/40 shadow-inner">
                     🍯
                   </div>
                   <div className="min-w-0">
@@ -3988,7 +4072,7 @@ export default function PosTerminalPage() {
       </main>
 
       {/* Mobile / Tablet (< lg) Sticky Bottom Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-2xl p-2.5 sm:p-3 block lg:hidden animate-in slide-in-from-bottom duration-200">
+      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-2xl p-2.5 sm:p-3 block lg:hidden animate-in slide-in-from-bottom duration-200">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
           {/* Sisi Kiri: Ringkasan Keranjang & Pemicu Drawer */}
           <button
@@ -4061,7 +4145,7 @@ export default function PosTerminalPage() {
           {/* Backdrop */}
           <div
             onClick={() => setIsMobileCartOpen(false)}
-            className="absolute inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity animate-in fade-in"
+            className="absolute inset-0 bg-slate-950/75 transition-opacity animate-in fade-in"
           />
 
           {/* Drawer Container */}
@@ -4439,7 +4523,7 @@ export default function PosTerminalPage() {
 
       {/* Modal QRIS Checkout */}
       {isCheckoutModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 bg-slate-950/80 z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 text-center animate-in fade-in zoom-in duration-200 max-h-[90vh] flex flex-col">
             {checkoutSuccess ? (
               <div className="flex flex-col flex-1 min-h-0">
@@ -5015,7 +5099,7 @@ export default function PosTerminalPage() {
       {/* MODAL: PENGELUARAN OPERASIONAL KASIR (ES, GAS, GALON, DLL)     */}
       {/* ============================================================== */}
       {isExpenseModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div className="fixed inset-0 bg-slate-950/80 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150 my-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -5293,7 +5377,7 @@ export default function PosTerminalPage() {
       {/* MODAL: OPENING KEDAI / BUKA SHIFT BARU                         */}
       {/* ============================================================== */}
       {isOpeningModalOpen && currentOutletObj && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 bg-slate-950/80 z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-2.5">
@@ -5551,7 +5635,7 @@ export default function PosTerminalPage() {
 
       {/* Modal Kelola Dispenser & Re-Brewing Teh 8L */}
       {isBrewModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div className="fixed inset-0 bg-slate-900/80 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-lg w-full p-4 sm:p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 space-y-4 my-auto">
             {/* Header Modal */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -5751,7 +5835,7 @@ export default function PosTerminalPage() {
 
       {/* Modal Re-Brewing & Manajemen Stok Cairan Gula (Simple Syrup) */}
       {isSugarModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 bg-slate-950/80 z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-4 sm:p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-200 space-y-4 max-h-[90vh] overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -5952,7 +6036,7 @@ export default function PosTerminalPage() {
       {/* MODAL: KONFIRMASI MASAK GULA (+1.6L) BER-AUDIT LOG             */}
       {/* ============================================================== */}
       {isSugarConfirmModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-amber-200 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-3 border-b border-amber-100">
               <div className="flex items-center gap-2.5">
@@ -6073,7 +6157,7 @@ export default function PosTerminalPage() {
       {/* MODAL: KONFIRMASI SELESAI BREW TEH (8L)                        */}
       {/* ============================================================== */}
       {isBrewConfirmModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-emerald-200 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-3 border-b border-emerald-100">
               <div className="flex items-center gap-2.5">
@@ -6163,7 +6247,7 @@ export default function PosTerminalPage() {
       {/* MODAL: KUNCI OUTLET & PIN ADMIN PER PERANGKAT                   */}
       {/* ============================================================== */}
       {isOutletPinModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -6389,7 +6473,7 @@ export default function PosTerminalPage() {
       {/* ============================================================== */}
       {orderPrepOverlayReceipt && (
         <div
-          className="fixed inset-0 z-[90] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 print:hidden"
+          className="fixed inset-0 z-[90] bg-slate-950/95 flex items-center justify-center p-3 sm:p-6 print:hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Detail Pesanan Untuk Dibuat"
@@ -6490,7 +6574,7 @@ export default function PosTerminalPage() {
             <div className="p-4 sm:p-5 bg-white border-t border-slate-200 shrink-0">
               <button
                 type="button"
-                onClick={() => setOrderPrepOverlayReceipt(null)}
+                onClick={() => updateOrderPrepOverlay(null)}
                 className="w-full py-4 px-6 rounded-2xl bg-slate-900 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-base sm:text-xl shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer"
               >
                 <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />

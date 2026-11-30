@@ -23,14 +23,16 @@ interface CheckoutRequestBody {
   items: CheckoutItemPayload[];
   paymentMethod: "QRIS" | "Cash";
   offlineId?: string; // Client UUID for idempotent offline-first sync
+  isOfflineSync?: boolean; // Flag if request comes from background offline queue sync
   issuedVouchers?: IssuedVoucherPayload[];
   redeemedVoucherCode?: string;
+  notes?: string;
 }
 
 export async function POST(req: Request) {
   try {
     const body: CheckoutRequestBody = await req.json();
-    const { outletId, items, paymentMethod = "QRIS", offlineId } = body;
+    const { outletId, items, paymentMethod = "QRIS", offlineId, isOfflineSync = false } = body;
 
     // 1. Validation
     if (!outletId) {
@@ -152,7 +154,7 @@ export async function POST(req: Request) {
     });
 
     const disabledAtOutlet = outletProducts.filter((op) => !op.is_available);
-    if (disabledAtOutlet.length > 0) {
+    if (disabledAtOutlet.length > 0 && !isOfflineSync) {
       const disabledNames = disabledAtOutlet.map((op) => `"${op.product.name}"`).join(", ");
       return NextResponse.json(
         {
@@ -246,6 +248,9 @@ export async function POST(req: Request) {
         });
 
         if (!boothStock) {
+          if (isOfflineSync) {
+            continue;
+          }
           const affectedProducts = items
             .map((i) => productMap.get(i.productId))
             .filter((p) => p && p.recipes.some((r) => r.raw_material_id === deduction.rawMaterialId));
@@ -266,20 +271,45 @@ export async function POST(req: Request) {
           continue;
         }
 
-        // Strict Check: Larang jika stok tidak mencukupi / menjadi minus (Termasuk Gula Cair, Cup, Sachet)
+        // Strict Check: Larang jika stok tidak mencukupi / menjadi minus (hanya berlaku jika bukan offline sync)
         if (boothStock.current_stock < deduction.deductQuantity) {
-          const affectedProducts = items
-            .map((i) => productMap.get(i.productId))
-            .filter((p) => p && p.recipes.some((r) => r.raw_material_id === deduction.rawMaterialId));
-          const affectedNames = Array.from(new Set(affectedProducts.map((p) => `"${p?.name}"`))).join(", ");
-          throw new Error(
-            `Stok "${deduction.name}" untuk menu ${affectedNames || "pesanan"} di ${currentOutlet.name} tidak mencukupi! Sisa: ${Math.round(
-              boothStock.current_stock
-            )} ${deduction.unit}, dibutuhkan: ${deduction.deductQuantity} ${deduction.unit}.`
-          );
+          if (!isOfflineSync) {
+            const affectedProducts = items
+              .map((i) => productMap.get(i.productId))
+              .filter((p) => p && p.recipes.some((r) => r.raw_material_id === deduction.rawMaterialId));
+            const affectedNames = Array.from(new Set(affectedProducts.map((p) => `"${p?.name}"`))).join(", ");
+            throw new Error(
+              `Stok "${deduction.name}" untuk menu ${affectedNames || "pesanan"} di ${currentOutlet.name} tidak mencukupi! Sisa: ${Math.round(
+                boothStock.current_stock
+              )} ${deduction.unit}, dibutuhkan: ${deduction.deductQuantity} ${deduction.unit}.`
+            );
+          } else {
+            // Catat selisih stok ke audit log jika sinkronisasi transaksi offline mendapati defisit stok
+            try {
+              await tx.agentEventLog.create({
+                data: {
+                  agent_name: "stock_manager",
+                  event_type: "stock_low",
+                  outlet_id: resolvedOutletId,
+                  summary: `Sinkronisasi transaksi offline #${offlineId || ""} di ${currentOutlet.name} mengalami defisit stok "${deduction.name}". Dibutuhkan: ${deduction.deductQuantity} ${deduction.unit}, sisa tercatat: ${boothStock.current_stock} ${deduction.unit}.`,
+                  details: JSON.stringify({
+                    outletId: resolvedOutletId,
+                    rawMaterialId: deduction.rawMaterialId,
+                    needed: deduction.deductQuantity,
+                    available: boothStock.current_stock,
+                    offlineId,
+                  }),
+                },
+              });
+            } catch {}
+          }
         }
 
-        // Potong stok mandiri outlet
+        // Potong stok mandiri outlet (clamp minimal 0 jika offline sync)
+        const newStock = isOfflineSync
+          ? Math.max(0, boothStock.current_stock - deduction.deductQuantity)
+          : boothStock.current_stock - deduction.deductQuantity;
+
         const updated = await tx.boothStock.update({
           where: {
             outlet_id_raw_material_id: {
@@ -288,9 +318,7 @@ export async function POST(req: Request) {
             },
           },
           data: {
-            current_stock: {
-              decrement: deduction.deductQuantity,
-            },
+            current_stock: newStock,
           },
         });
 
