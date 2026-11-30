@@ -600,7 +600,6 @@ export default function AdminDashboardPage() {
     const isReg = product.name?.toLowerCase().includes("reguler");
     const pNameLower = product.name?.toLowerCase() || "";
     const isCoffeeMenu =
-      pNameLower.includes("cappuccino") ||
       pNameLower.includes("aren latte") ||
       pNameLower.includes("coconut latte") ||
       pNameLower.includes("kopi") ||

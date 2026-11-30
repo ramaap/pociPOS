@@ -342,7 +342,6 @@ export default function PosTerminalPage() {
     const pName = name.toLowerCase();
     return (
       pName.includes("topping") ||
-      pName.includes("cappuccino") ||
       pName.includes("aren latte") ||
       pName.includes("coconut latte") ||
       pName.includes("kopi") ||
