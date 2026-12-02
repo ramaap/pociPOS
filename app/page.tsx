@@ -193,10 +193,7 @@ export default function PosTerminalPage() {
       const raw = localStorage.getItem(`poci_local_sales_history_${outletId}`);
       if (!raw) return [];
       const parsed: LocalSaleRecord[] = JSON.parse(raw);
-      const todayStr = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
-      return Array.isArray(parsed)
-        ? parsed.filter((r) => new Date(r.timestamp).toLocaleDateString("en-CA") === todayStr)
-        : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -774,6 +771,9 @@ export default function PosTerminalPage() {
 
       const resJson = await res.json();
       if (res.ok) {
+        try {
+          localStorage.removeItem(`poci_local_sales_history_${selectedOutletId}`);
+        } catch {}
         const extraTeaMl = (Number(openingBroughtJasmineMl) || 0) + (Number(openingBroughtVanillaMl) || 0);
         if (extraTeaMl > 0) {
           setBrewLiquidMl((prev) => {
