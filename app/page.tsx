@@ -245,8 +245,11 @@ export default function PosTerminalPage() {
     } catch {}
   };
 
-  // Restore orderPrepOverlay dari localStorage saat page reload / restart dari crash
+  // Restore orderPrepOverlay dari localStorage saat page reload / restart dari crash & registrasi Service Worker offline cache
   useEffect(() => {
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
     try {
       const savedOverlay = localStorage.getItem("poci_order_prep_overlay");
       if (savedOverlay) {
