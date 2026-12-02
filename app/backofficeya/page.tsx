@@ -314,6 +314,17 @@ export default function AdminDashboardPage() {
   const campaignFormDirtyRef = useRef<boolean>(false);
   campaignFormDirtyRef.current = campaignFormDirty;
 
+  const [fruitTebusData, setFruitTebusData] = useState<any>(null);
+  const [fruitTebusForm, setFruitTebusForm] = useState({
+    isActive: true,
+    startAt: "",
+    endAt: "",
+    targetOutletId: "",
+  });
+  const [fruitTebusDirty, setFruitTebusDirty] = useState<boolean>(false);
+  const fruitTebusDirtyRef = useRef<boolean>(false);
+  fruitTebusDirtyRef.current = fruitTebusDirty;
+
   const [vouchersList, setVouchersList] = useState<any[]>([]);
   const [voucherStats, setVoucherStats] = useState({ total: 0, active: 0, redeemed: 0, expired: 0 });
   const [voucherLoading, setVoucherLoading] = useState<boolean>(false);
@@ -1481,6 +1492,20 @@ export default function AdminDashboardPage() {
             freeProductName: c.free_product_name || "Jasmine Poci Iced Tea (Jumbo)",
           });
           setCampaignFormDirty(false);
+        }
+
+        if (json.fruitTebusPromo) {
+          setFruitTebusData(json.fruitTebusPromo);
+          const fc = json.fruitTebusPromo.campaign;
+          if (fc && (!silent || forceResetForm || !fruitTebusDirtyRef.current)) {
+            setFruitTebusForm({
+              isActive: Boolean(fc.is_active),
+              startAt: formatLocalDT(fc.start_at),
+              endAt: formatLocalDT(fc.end_at),
+              targetOutletId: fc.target_outlet_id || "",
+            });
+            setFruitTebusDirty(false);
+          }
         }
       }
     } catch (e: any) {
@@ -7776,6 +7801,143 @@ export default function AdminDashboardPage() {
                   {campaignMessage.text}
                 </div>
               )}
+            </div>
+
+            {/* Panel Kontrol Kampanye Promo: Beli Fruit Tea Tebus Murah Es Teh Jumbo Rp 4.000 */}
+            <div className="bg-gradient-to-br from-amber-50/90 via-white to-orange-50/80 rounded-3xl p-6 shadow-sm border border-amber-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xl">🍹</span>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      Promo Beli Fruit Tea Tebus Murah Es Teh Jumbo (Rp 4.000)
+                    </h3>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border shadow-2xs ${
+                        fruitTebusData?.badgeColor || "bg-slate-100 text-slate-700 border-slate-300"
+                      }`}
+                    >
+                      <span>{fruitTebusData?.isCurrentlyActive ? "Aktif & Berjalan" : fruitTebusData?.statusLabel || "Nonaktif"}</span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Jika di keranjang ada minimal 1 varian <strong>Fruit Tea</strong> (Apple, Blackcurrant, Mango, Orange, Guava, Lychee, Lemon Honey), harga <strong>Jasmine Poci Iced Tea (Jumbo)</strong> otomatis terpotong dari Rp 6.000 menjadi <strong>Rp 4.000</strong>. Jika Fruit Tea dihapus, harga kembali Rp 6.000.
+                  </p>
+                </div>
+
+                {/* Saklar ON / OFF Cepat */}
+                <div className="flex items-center gap-2.5 bg-white px-4 py-2 rounded-2xl border border-amber-200 shadow-xs shrink-0">
+                  <span className="text-xs font-bold text-slate-700">Status Promo:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !fruitTebusForm.isActive;
+                      setFruitTebusForm((p) => ({ ...p, isActive: next }));
+                      handleSavePromoCampaign({
+                        id: "fruit_tebus_jumbo",
+                        is_active: next,
+                        start_at: fruitTebusForm.startAt ? new Date(fruitTebusForm.startAt).toISOString() : null,
+                        end_at: fruitTebusForm.endAt ? new Date(fruitTebusForm.endAt).toISOString() : null,
+                        target_outlet_id: fruitTebusForm.targetOutletId || null,
+                        min_flavored_qty: 1,
+                        free_product_name: "Jasmine Poci Iced Tea (Jumbo)",
+                      });
+                    }}
+                    disabled={campaignLoading}
+                    className={`relative inline-flex h-6 w-12 items-center rounded-full transition-colors cursor-pointer focus:outline-none ${
+                      fruitTebusForm.isActive ? "bg-amber-600" : "bg-slate-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm ${
+                        fruitTebusForm.isActive ? "translate-x-7" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                  <span className={`text-xs font-black ${fruitTebusForm.isActive ? "text-amber-800" : "text-slate-500"}`}>
+                    {fruitTebusForm.isActive ? "AKTIF" : "NONAKTIF"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-amber-100/80">
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
+                  <label className="text-xs font-bold text-slate-700 block">Waktu Mulai Promo</label>
+                  <input
+                    type="datetime-local"
+                    value={fruitTebusForm.startAt}
+                    onChange={(e) => {
+                      setFruitTebusForm((p) => ({ ...p, startAt: e.target.value }));
+                      setFruitTebusDirty(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50/50 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
+                  <label className="text-xs font-bold text-slate-700 block">Batas Waktu Selesai</label>
+                  <input
+                    type="datetime-local"
+                    value={fruitTebusForm.endAt}
+                    onChange={(e) => {
+                      setFruitTebusForm((p) => ({ ...p, endAt: e.target.value }));
+                      setFruitTebusDirty(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50/50 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
+                  <label className="text-xs font-bold text-slate-700 block">Target Cabang Kedai</label>
+                  <select
+                    value={fruitTebusForm.targetOutletId}
+                    onChange={(e) => {
+                      setFruitTebusForm((p) => ({ ...p, targetOutletId: e.target.value }));
+                      setFruitTebusDirty(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50/50 font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="">Semua Kedai (Berlaku Multi-Kedai)</option>
+                    {data?.outlets.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        Hanya {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFruitTebusForm((p) => ({ ...p, endAt: "" }));
+                    setFruitTebusDirty(true);
+                  }}
+                  className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-lg text-xs font-medium cursor-pointer"
+                >
+                  Tanpa Batas Waktu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFruitTebusDirty(false);
+                    handleSavePromoCampaign({
+                      id: "fruit_tebus_jumbo",
+                      is_active: fruitTebusForm.isActive,
+                      start_at: fruitTebusForm.startAt ? new Date(fruitTebusForm.startAt).toISOString() : null,
+                      end_at: fruitTebusForm.endAt ? new Date(fruitTebusForm.endAt).toISOString() : null,
+                      target_outlet_id: fruitTebusForm.targetOutletId || null,
+                      min_flavored_qty: 1,
+                      free_product_name: "Jasmine Poci Iced Tea (Jumbo)",
+                    });
+                  }}
+                  disabled={campaignLoading}
+                  className={`px-4 py-2 text-white rounded-xl font-extrabold text-xs flex items-center gap-2 transition shadow-md cursor-pointer disabled:opacity-50 ${
+                    fruitTebusDirty ? "bg-amber-600 hover:bg-amber-700 ring-2 ring-amber-300" : "bg-slate-900 hover:bg-slate-800"
+                  }`}
+                >
+                  <span>💾 Simpan Promo Fruit Tea Tebus Murah</span>
+                </button>
+              </div>
             </div>
 
             {/* Notification Toast Message */}

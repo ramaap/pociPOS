@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
 const CAMPAIGN_ID = "buy2_get1";
+const FRUIT_TEBUS_ID = "fruit_tebus_jumbo";
 
 // Helper hitung status kampanye secara real-time berdasarkan waktu saat ini
 function computeCampaignStatus(campaign: any) {
@@ -87,6 +88,25 @@ export async function GET() {
 
     const computed = computeCampaignStatus(campaign);
 
+    let fruitCampaign = await prisma.promoCampaign.findUnique({
+      where: { id: FRUIT_TEBUS_ID },
+    });
+    if (!fruitCampaign) {
+      fruitCampaign = await prisma.promoCampaign.create({
+        data: {
+          id: FRUIT_TEBUS_ID,
+          name: "Promo Beli Fruit Tea Tebus Murah Es Teh Jumbo Rp 4.000",
+          is_active: true,
+          start_at: new Date(),
+          end_at: null,
+          min_flavored_qty: 1,
+          free_product_name: "Jasmine Poci Iced Tea (Jumbo)",
+          target_outlet_id: null,
+        },
+      });
+    }
+    const fruitComputed = computeCampaignStatus(fruitCampaign);
+
     // Hitung akumulasi cup promo gratis yang telah dibagikan ke pelanggan
     const freeItems = await prisma.transactionItem.findMany({
       where: { unit_price: 0 },
@@ -98,6 +118,10 @@ export async function GET() {
       campaign,
       ...computed,
       totalFreeCupsGiven,
+      fruitTebusPromo: {
+        campaign: fruitCampaign,
+        ...fruitComputed,
+      },
     });
   } catch (error: any) {
     console.error("Error fetching promo campaign:", error);
@@ -112,14 +136,18 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const targetId = body.id === FRUIT_TEBUS_ID ? FRUIT_TEBUS_ID : CAMPAIGN_ID;
+    const isFruitPromo = targetId === FRUIT_TEBUS_ID;
     const {
       is_active,
       start_at,
       end_at,
       target_outlet_id,
-      min_flavored_qty = 2,
+      min_flavored_qty = isFruitPromo ? 1 : 2,
       free_product_name = "Jasmine Poci Iced Tea (Jumbo)",
-      name = "Promo Beli 2 Varian Rasa Gratis 1 Teh Ori Jumbo",
+      name = isFruitPromo
+        ? "Promo Beli Fruit Tea Tebus Murah Es Teh Jumbo Rp 4.000"
+        : "Promo Beli 2 Varian Rasa Gratis 1 Teh Ori Jumbo",
     } = body;
 
     const startDate = start_at ? new Date(start_at) : null;
@@ -133,14 +161,14 @@ export async function POST(req: Request) {
     }
 
     const campaign = await prisma.promoCampaign.upsert({
-      where: { id: CAMPAIGN_ID },
+      where: { id: targetId },
       create: {
-        id: CAMPAIGN_ID,
+        id: targetId,
         name,
         is_active: is_active !== undefined ? Boolean(is_active) : true,
         start_at: startDate,
         end_at: endDate,
-        min_flavored_qty: Number(min_flavored_qty) || 2,
+        min_flavored_qty: Number(min_flavored_qty) || (isFruitPromo ? 1 : 2),
         free_product_name,
         target_outlet_id: target_outlet_id || null,
       },
@@ -149,7 +177,7 @@ export async function POST(req: Request) {
         is_active: is_active !== undefined ? Boolean(is_active) : true,
         start_at: startDate,
         end_at: endDate,
-        min_flavored_qty: Number(min_flavored_qty) || 2,
+        min_flavored_qty: Number(min_flavored_qty) || (isFruitPromo ? 1 : 2),
         free_product_name,
         target_outlet_id: target_outlet_id || null,
       },

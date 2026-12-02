@@ -243,6 +243,15 @@ export default function PosTerminalPage() {
     free_product_name: "Jasmine Poci Iced Tea (Jumbo)",
   });
 
+  // Kampanye Promo Beli Fruit Tea Tebus Murah Es Teh Jumbo Rp 4.000
+  const [fruitTebusPromo, setFruitTebusPromo] = useState<{
+    isCurrentlyActive?: boolean;
+    status?: string;
+  }>({
+    isCurrentlyActive: true,
+    status: "active",
+  });
+
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Cash">("QRIS");
   const [cashReceivedInput, setCashReceivedInput] = useState<string>("");
@@ -923,6 +932,9 @@ export default function PosTerminalPage() {
         if (data.promoCampaign) {
           setPromoCampaign(data.promoCampaign);
         }
+        if (data.fruitTebusPromo) {
+          setFruitTebusPromo(data.fruitTebusPromo);
+        }
 
         // Validasi outlet: Pastikan outlet terpilih ada di daftar outlet aktif
         const lockedId = typeof window !== "undefined" ? localStorage.getItem("poci_locked_outlet_id") : null;
@@ -1299,6 +1311,45 @@ export default function PosTerminalPage() {
       .filter((i) => !i.isPromoFree && isFlavoredTea(i.product))
       .reduce((sum, i) => sum + i.quantity, 0);
   }, [cart]);
+
+  // Promo Fruit Tea Tebus Murah Es Teh Jumbo (Rp 4.000)
+  const isFruitTea = (p: Product) => {
+    const lower = p.name.toLowerCase();
+    return (
+      lower.includes("apple") ||
+      lower.includes("blackcurrant") ||
+      lower.includes("mango") ||
+      lower.includes("orange") ||
+      lower.includes("guava") ||
+      lower.includes("lychee") ||
+      lower.includes("lemon honey") ||
+      lower.includes("krampul")
+    );
+  };
+
+  const isEsTehJumbo = (p: Product) => {
+    const lower = p.name.toLowerCase();
+    return lower.includes("jasmine") && lower.includes("jumbo");
+  };
+
+  const isFruitTebusActive =
+    fruitTebusPromo?.isCurrentlyActive !== false &&
+    fruitTebusPromo?.status !== "inactive" &&
+    fruitTebusPromo?.status !== "expired" &&
+    fruitTebusPromo?.status !== "scheduled" &&
+    fruitTebusPromo?.status !== "outlet_not_targeted";
+
+  const hasFruitTeaInCart = useMemo(() => {
+    return cart.some((i) => !i.isPromoFree && i.quantity > 0 && isFruitTea(i.product));
+  }, [cart]);
+
+  const getEffectiveItemPrice = (item: { product: Product; isPromoFree?: boolean }) => {
+    if (item.isPromoFree) return 0;
+    if (isFruitTebusActive && hasFruitTeaInCart && isEsTehJumbo(item.product)) {
+      return 4000;
+    }
+    return item.product.price;
+  };
 
   const addToCart = (product: Product, sugarLevel: "normal" | "less" | "tawar" = "normal") => {
     const check = checkCanAddProduct(product, 1, sugarLevel);
@@ -1926,8 +1977,7 @@ export default function PosTerminalPage() {
   };
 
   const totalAmount = cart.reduce((sum, item) => {
-    const price = item.isPromoFree ? 0 : item.product.price;
-    return sum + price * item.quantity;
+    return sum + getEffectiveItemPrice(item) * item.quantity;
   }, 0);
 
   const totalCupsCount = cart.reduce(
@@ -1994,8 +2044,10 @@ export default function PosTerminalPage() {
           ? " [VOUCHER STRUK]"
           : i.isPromoFree
           ? " [PROMO GRATIS]"
+          : isFruitTebusActive && hasFruitTeaInCart && isEsTehJumbo(i.product)
+          ? " [TEBUS MURAH]"
           : "";
-        const effectivePrice = i.isPromoFree ? 0 : i.product.price;
+        const effectivePrice = getEffectiveItemPrice(i);
         return {
           name: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
           quantity: i.quantity,
@@ -2023,7 +2075,7 @@ export default function PosTerminalPage() {
         quantity: i.quantity,
         sugarLevel: i.sugarLevel || "normal",
         notes: i.notes?.trim() || undefined,
-        unitPrice: i.isPromoFree ? 0 : i.product.price,
+        unitPrice: getEffectiveItemPrice(i),
         isPromoFree: !!i.isPromoFree,
         isPromoVoucher: !!i.isPromoVoucher,
         voucherCode: i.voucherCode,
@@ -2054,8 +2106,10 @@ export default function PosTerminalPage() {
           ? " [VOUCHER STRUK]"
           : i.isPromoFree
           ? " [PROMO GRATIS]"
+          : isFruitTebusActive && hasFruitTeaInCart && isEsTehJumbo(i.product)
+          ? " [TEBUS MURAH]"
           : "";
-        const effectivePrice = i.isPromoFree ? 0 : i.product.price;
+        const effectivePrice = getEffectiveItemPrice(i);
         return {
           productId: i.product.id,
           productName: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
@@ -3810,6 +3864,11 @@ export default function PosTerminalPage() {
                                   {item.isPromoVoucher ? "Rp 0 (VOUCHER)" : item.isRedeemedVoucher ? "Rp 0 (KLAIM)" : "Rp 0 (GRATIS)"}
                                 </span>
                               </>
+                            ) : getEffectiveItemPrice(item) < item.product.price ? (
+                              <>
+                                <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
+                                <span className="text-amber-700 font-black">{formatRupiah(getEffectiveItemPrice(item))} (TEBUS MURAH)</span>
+                              </>
                             ) : (
                               <span className="text-emerald-700 font-semibold">{formatRupiah(item.product.price)}</span>
                             )}
@@ -4096,6 +4155,17 @@ export default function PosTerminalPage() {
                 </div>
               )}
 
+              {isFruitTebusActive && hasFruitTeaInCart && (
+                <div className="p-2 bg-amber-50 border border-amber-300 rounded-xl text-[10px] text-amber-950 font-bold flex items-center gap-1.5">
+                  <span className="text-sm shrink-0">🍹</span>
+                  <span>
+                    {cart.some((i) => !i.isPromoFree && isEsTehJumbo(i.product))
+                      ? "Tebus Murah Aktif: Es Teh Jumbo dipotong jadi Rp 4.000!"
+                      : "Ada Fruit Tea! Tambahkan Es Teh Jumbo cuma Rp 4.000."}
+                  </span>
+                </div>
+              )}
+
               <div className="flex gap-1.5">
                 <input
                   type="text"
@@ -4339,6 +4409,11 @@ export default function PosTerminalPage() {
                                 <span className="text-emerald-700 font-black">
                                   {item.isPromoVoucher ? "Rp 0 (VOUCHER)" : item.isRedeemedVoucher ? "Rp 0 (KLAIM)" : "Rp 0 (GRATIS)"}
                                 </span>
+                              </>
+                            ) : getEffectiveItemPrice(item) < item.product.price ? (
+                              <>
+                                <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
+                                <span className="text-amber-700 font-black">{formatRupiah(getEffectiveItemPrice(item))} (TEBUS MURAH)</span>
                               </>
                             ) : (
                               <span className="text-emerald-700 font-semibold">{formatRupiah(item.product.price)}</span>

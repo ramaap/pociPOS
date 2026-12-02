@@ -164,20 +164,40 @@ export async function GET(req: Request) {
     }
 
     const now = new Date();
-    let isCampaignActive = promoCampaignData.is_active;
-    let campaignStatus: "active" | "scheduled" | "expired" | "inactive" | "outlet_not_targeted" = "active";
-    if (!promoCampaignData.is_active) {
-      campaignStatus = "inactive";
-      isCampaignActive = false;
-    } else if (promoCampaignData.start_at && now < new Date(promoCampaignData.start_at)) {
-      campaignStatus = "scheduled";
-      isCampaignActive = false;
-    } else if (promoCampaignData.end_at && now > new Date(promoCampaignData.end_at)) {
-      campaignStatus = "expired";
-      isCampaignActive = false;
-    } else if (promoCampaignData.target_outlet_id && promoCampaignData.target_outlet_id !== selectedOutletId) {
-      campaignStatus = "outlet_not_targeted";
-      isCampaignActive = false;
+    const evalCampaign = (camp: any) => {
+      let isCurrentlyActive = camp.is_active;
+      let status: "active" | "scheduled" | "expired" | "inactive" | "outlet_not_targeted" = "active";
+      if (!camp.is_active) {
+        status = "inactive";
+        isCurrentlyActive = false;
+      } else if (camp.start_at && now < new Date(camp.start_at)) {
+        status = "scheduled";
+        isCurrentlyActive = false;
+      } else if (camp.end_at && now > new Date(camp.end_at)) {
+        status = "expired";
+        isCurrentlyActive = false;
+      } else if (camp.target_outlet_id && camp.target_outlet_id !== selectedOutletId) {
+        status = "outlet_not_targeted";
+        isCurrentlyActive = false;
+      }
+      return { ...camp, isCurrentlyActive, status };
+    };
+
+    let fruitTebusData: any = await prisma.promoCampaign.findUnique({
+      where: { id: "fruit_tebus_jumbo" },
+    });
+    if (!fruitTebusData) {
+      fruitTebusData = await prisma.promoCampaign.create({
+        data: {
+          id: "fruit_tebus_jumbo",
+          name: "Promo Beli Fruit Tea Tebus Murah Es Teh Jumbo Rp 4.000",
+          is_active: true,
+          start_at: now,
+          end_at: null,
+          min_flavored_qty: 1,
+          free_product_name: "Jasmine Poci Iced Tea (Jumbo)",
+        },
+      });
     }
 
     return NextResponse.json({
@@ -193,11 +213,8 @@ export async function GET(req: Request) {
       shift_status: selectedOutletObj?.shift_status || "open",
       last_opened_at: selectedOutletObj?.last_opened_at || null,
       last_closed_at: selectedOutletObj?.last_closed_at || null,
-      promoCampaign: {
-        ...promoCampaignData,
-        isCurrentlyActive: isCampaignActive,
-        status: campaignStatus,
-      },
+      promoCampaign: evalCampaign(promoCampaignData),
+      fruitTebusPromo: evalCampaign(fruitTebusData),
     });
   } catch (error) {
     console.error("Failed to fetch products and outlet stock:", error);
