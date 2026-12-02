@@ -35,4 +35,4 @@ goto loop
 
 :end
 if exist "%~dp0.server-running" del /f /q "%~dp0.server-running"
-pause
+exit /b
