@@ -333,6 +333,9 @@ export default function PosTerminalPage() {
 
       osc.start(ctx.currentTime);
       osc.stop(ctx.currentTime + 0.45);
+      setTimeout(() => {
+        ctx.close().catch(() => {});
+      }, 600);
     } catch {}
   };
 
@@ -2545,7 +2548,7 @@ export default function PosTerminalPage() {
                 className={`flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-semibold shadow-2xs shrink-0 transition ${
                   isOnline
                     ? "bg-emerald-950/80 text-emerald-200 border border-emerald-600/50"
-                    : "bg-rose-950/90 text-rose-200 border border-rose-500 animate-pulse"
+                    : "bg-rose-950/90 text-rose-200 border border-rose-500"
                 }`}
               >
                 {isOnline ? (
@@ -2868,7 +2871,7 @@ export default function PosTerminalPage() {
       {pendingSyncCount > 0 && (
         <div className="bg-amber-400 text-slate-950 px-3 sm:px-6 py-2.5 border-b-2 border-amber-500 shadow-md flex flex-wrap items-center justify-between gap-2.5 z-20 sticky top-0 lg:top-[68px]">
           <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold min-w-0">
-            <AlertTriangle className="w-5 h-5 text-slate-950 shrink-0 animate-bounce" />
+            <AlertTriangle className="w-5 h-5 text-slate-950 shrink-0" />
             <span className="truncate">
               Ada <strong>{pendingSyncCount} transaksi</strong> tersimpan di memori offline tablet (belum tersinkron ke server).
             </span>
@@ -2939,7 +2942,7 @@ export default function PosTerminalPage() {
                 title={`Larutan Premix Jasmine: ${(premixJasmineMl / 1000).toFixed(1)}L · Vanilla: ${(premixVanillaMl / 1000).toFixed(1)}L - Klik untuk kelola seduhan`}
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border flex items-center justify-between sm:justify-start gap-1.5 transition cursor-pointer shadow-2xs ${
                   totalPremixMl <= 1500
-                    ? "bg-rose-100 text-rose-800 border-rose-300 font-black animate-pulse"
+                    ? "bg-rose-100 text-rose-800 border-rose-300 font-black"
                     : totalPremixMl <= 3000
                     ? "bg-amber-100 text-amber-900 border-amber-300 font-bold"
                     : "bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200"
@@ -2954,7 +2957,7 @@ export default function PosTerminalPage() {
                 </strong>
                 {totalPremixMl <= 3000 && (
                   <span className={`text-[9px] px-1 py-0.2 rounded font-black uppercase text-white ${
-                    totalPremixMl <= 1500 ? "bg-rose-600 animate-bounce" : "bg-amber-600"
+                    totalPremixMl <= 1500 ? "bg-rose-600" : "bg-amber-600"
                   }`}>
                     Re-Brew!
                   </span>
@@ -2968,7 +2971,7 @@ export default function PosTerminalPage() {
                 title={`Sisa Gula Cair: ${(availableGulaStockMl / 1000).toFixed(2)}L (${Math.round(availableGulaStockMl)} ml) - Klik untuk kelola seduhan gula`}
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border flex items-center justify-between sm:justify-start gap-1.5 transition cursor-pointer shadow-2xs ${
                   isGulaCritical
-                    ? "bg-rose-100 text-rose-800 border-rose-300 font-black animate-pulse"
+                    ? "bg-rose-100 text-rose-800 border-rose-300 font-black"
                     : isGulaLow
                     ? "bg-amber-100 text-amber-900 border-amber-300 font-bold"
                     : "bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200"
@@ -2982,7 +2985,7 @@ export default function PosTerminalPage() {
                   {Math.round(availableGulaStockMl)} ml
                 </strong>
                 {isGulaCritical ? (
-                  <span className="text-[9px] px-1 py-0.2 rounded font-black uppercase text-white bg-rose-600 animate-bounce">
+                  <span className="text-[9px] px-1 py-0.2 rounded font-black uppercase text-white bg-rose-600">
                     Kritis!
                   </span>
                 ) : isGulaLow ? (
