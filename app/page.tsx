@@ -252,6 +252,7 @@ export default function PosTerminalPage() {
     status: "active",
   });
 
+  const [isSimulationMode, setIsSimulationMode] = useState<boolean>(false);
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Cash">("QRIS");
   const [cashReceivedInput, setCashReceivedInput] = useState<string>("");
@@ -1365,11 +1366,13 @@ export default function PosTerminalPage() {
   };
 
   const addToCart = (product: Product, sugarLevel: "normal" | "less" | "tawar" = "normal") => {
-    const check = checkCanAddProduct(product, 1, sugarLevel);
-    if (!check.canAdd) {
-      setStockAlertMessage(check.reason || "Stok bahan baku kedai tidak mencukupi!");
-      setTimeout(() => setStockAlertMessage(null), 3500);
-      return;
+    if (!isSimulationMode) {
+      const check = checkCanAddProduct(product, 1, sugarLevel);
+      if (!check.canAdd) {
+        setStockAlertMessage(check.reason || "Stok bahan baku kedai tidak mencukupi!");
+        setTimeout(() => setStockAlertMessage(null), 3500);
+        return;
+      }
     }
 
     setStockAlertMessage(null);
@@ -1999,6 +2002,10 @@ export default function PosTerminalPage() {
   );
 
   const handleExecuteCheckout = async () => {
+    if (isSimulationMode) {
+      alert("Mode Simulasi aktif: transaksi tidak disimpan ke database atau memotong stok.");
+      return;
+    }
     if (cart.length === 0 || !selectedOutletId) return;
 
     // Safety check stok teh di dispenser barrel
@@ -2689,7 +2696,7 @@ export default function PosTerminalPage() {
   const isTeaLow = availableTeaStockMl <= 3000 && availableTeaStockMl > 1500;
   const isTeaCritical = availableTeaStockMl <= 1500;
   const currentOutletObj = outlets.find((o) => o.id === selectedOutletId) || outlets[0];
-  const isShiftClosed = currentOutletObj?.shift_status === "closed";
+  const isShiftClosed = !isSimulationMode && currentOutletObj?.shift_status === "closed";
   const dailyTargetCups = currentOutletObj?.target_cups || 100;
   const initialCash = isShiftClosed ? 0 : (currentOutletObj?.initial_cash || 0);
   const currentCashBalance = isShiftClosed ? 0 : Math.max(0, initialCash + todayCashIn - todayExpenseTotal);
@@ -2967,6 +2974,26 @@ export default function PosTerminalPage() {
             >
               <Sunrise className="w-3.5 h-3.5" />
               <span>Buka Shift</span>
+            </button>
+
+            {/* Tombol Mode Simulasi (Tes Keranjang & Promo tanpa buka kedai/simpan DB) */}
+            <button
+              type="button"
+              onClick={() => {
+                setIsSimulationMode((prev) => {
+                  const next = !prev;
+                  if (!next) setCart([]);
+                  return next;
+                });
+              }}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer ${
+                isSimulationMode
+                  ? "bg-purple-500 hover:bg-purple-400 text-white ring-2 ring-purple-300"
+                  : "bg-slate-800 hover:bg-slate-700 text-purple-200 border border-purple-500/40"
+              }`}
+              title="Aktifkan Mode Simulasi untuk tes keranjang & promo tanpa buka shift atau simpan ke database"
+            >
+              <span>{isSimulationMode ? "Simulasi: ON" : "Simulasi"}</span>
             </button>
 
             {/* Tombol Pengeluaran Beban */}
