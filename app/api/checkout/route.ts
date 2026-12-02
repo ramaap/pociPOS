@@ -331,6 +331,63 @@ export async function POST(req: Request) {
         });
       }
 
+      // Otomatis potong stok Larutan Premix Jasmine / Vanilla di BoothStock kedai (Reguler 180ml, Jumbo 200ml)
+      let premixJasmineMl = 0;
+      let premixVanillaMl = 0;
+      for (const item of items) {
+        if (item.isPromoVoucher) continue;
+        const prod = productMap.get(item.productId);
+        if (!prod) continue;
+        const pLower = prod.name.toLowerCase();
+        if (
+          pLower.includes("topping") ||
+          pLower.includes("aren latte") ||
+          pLower.includes("coconut latte") ||
+          pLower.includes("kopi") ||
+          pLower.includes("coffee")
+        ) {
+          continue;
+        }
+        const mlPerCup = pLower.includes("reguler") ? 180 : 200;
+        const totalItemMl = mlPerCup * item.quantity;
+        if (pLower.includes("vanilla")) {
+          premixVanillaMl += totalItemMl;
+        } else {
+          premixJasmineMl += totalItemMl;
+        }
+      }
+
+      for (const premixEntry of [
+        { name: "Larutan Premix Jasmine", ml: premixJasmineMl },
+        { name: "Larutan Premix Vanilla", ml: premixVanillaMl },
+      ]) {
+        if (premixEntry.ml <= 0) continue;
+        const premixMat = await tx.rawMaterial.findFirst({ where: { name: premixEntry.name } });
+        if (!premixMat) continue;
+        const existingPremix = await tx.boothStock.findUnique({
+          where: {
+            outlet_id_raw_material_id: {
+              outlet_id: resolvedOutletId,
+              raw_material_id: premixMat.id,
+            },
+          },
+        });
+        if (existingPremix) {
+          const nextPremix = Math.max(0, existingPremix.current_stock - premixEntry.ml);
+          await tx.boothStock.update({
+            where: { id: existingPremix.id },
+            data: { current_stock: nextPremix },
+          });
+          updatedMaterials.push({
+            id: premixMat.id,
+            name: premixMat.name,
+            unit: premixMat.unit,
+            deducted: premixEntry.ml,
+            remainingStock: nextPremix,
+          });
+        }
+      }
+
       // Buat Transaksi Penjualan yang terikat dengan Outlet
       const createdTransaction = await tx.transaction.create({
         data: {

@@ -2463,6 +2463,13 @@ export default function PosTerminalPage() {
   const isGulaPasirLow = Boolean(gulaPasirMaterial && availableGulaPasirStockGram < 3000); // Alert jika < 3 kg
   const isGulaPasirEmpty = Boolean(gulaPasirMaterial && availableGulaPasirStockGram < 1000); // Kritis jika < 1 kg
 
+  // Stok Larutan Premix (Jasmine & Vanilla) dari database BoothStock
+  const premixJasmineMaterial = rawMaterials.find((m) => m.name.toLowerCase().includes("larutan premix jasmine"));
+  const premixVanillaMaterial = rawMaterials.find((m) => m.name.toLowerCase().includes("larutan premix vanilla"));
+  const premixJasmineMl = Math.max(0, premixJasmineMaterial?.current_stock || 0);
+  const premixVanillaMl = Math.max(0, premixVanillaMaterial?.current_stock || 0);
+  const totalPremixMl = premixJasmineMl + premixVanillaMl;
+
   // Sisa Teh Dispenser (Batch 8L) reaktif terhadap isi keranjang aktif
   const currentTeaInCart = calculateCartTeaLiquid(cart);
   const availableTeaStockMl = Math.max(0, brewLiquidMl - currentTeaInCart);
@@ -2925,29 +2932,29 @@ export default function PosTerminalPage() {
 
             {/* Hanya Tampilkan 5 Indikator: Dispenser Teh, Cairan Gula, Terjual, Kas di Laci, Kas Keluar */}
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-mono">
-              {/* 1. Sisa Teh Dispenser (Batch 8L) */}
+              {/* 1. Sisa Larutan Premix (Jasmine & Vanilla) */}
               <button
                 type="button"
                 onClick={() => setIsBrewModalOpen(true)}
-                title={`Sisa Teh Dispenser: ${(availableTeaStockMl / 1000).toFixed(1)}L / 8L (${Math.round(availableTeaStockMl)} ml) - Klik untuk kelola seduhan`}
+                title={`Larutan Premix Jasmine: ${(premixJasmineMl / 1000).toFixed(1)}L · Vanilla: ${(premixVanillaMl / 1000).toFixed(1)}L - Klik untuk kelola seduhan`}
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border flex items-center justify-between sm:justify-start gap-1.5 transition cursor-pointer shadow-2xs ${
-                  isTeaCritical
+                  totalPremixMl <= 1500
                     ? "bg-rose-100 text-rose-800 border-rose-300 font-black animate-pulse"
-                    : isTeaLow
+                    : totalPremixMl <= 3000
                     ? "bg-amber-100 text-amber-900 border-amber-300 font-bold"
                     : "bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200"
                 }`}
               >
                 <span className="flex items-center gap-1">
                   <span className="text-xs">🫖</span>
-                  <span className="text-slate-500">Dispenser:</span>
+                  <span className="text-slate-500">Larutan Premix:</span>
                 </span>
-                <strong className={isTeaCritical ? "text-rose-700" : isTeaLow ? "text-amber-800" : "text-emerald-700"}>
-                  {(availableTeaStockMl / 1000).toFixed(1)}L
+                <strong className={totalPremixMl <= 1500 ? "text-rose-700" : totalPremixMl <= 3000 ? "text-amber-800" : "text-emerald-700"}>
+                  J:{(premixJasmineMl / 1000).toFixed(1)}L · V:{(premixVanillaMl / 1000).toFixed(1)}L
                 </strong>
-                {(isTeaLow || isTeaCritical) && (
+                {totalPremixMl <= 3000 && (
                   <span className={`text-[9px] px-1 py-0.2 rounded font-black uppercase text-white ${
-                    isTeaCritical ? "bg-rose-600 animate-bounce" : "bg-amber-600"
+                    totalPremixMl <= 1500 ? "bg-rose-600 animate-bounce" : "bg-amber-600"
                   }`}>
                     Re-Brew!
                   </span>
