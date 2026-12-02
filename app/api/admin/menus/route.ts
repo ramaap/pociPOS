@@ -25,9 +25,8 @@ export async function GET(req: Request) {
       orderBy: { name: "asc" },
     });
 
-    // Ambil semua outlet
+    // Ambil semua outlet (termasuk yang nonaktif agar admin tetap bisa kelola menu cabangnya)
     const outlets = await prisma.outlet.findMany({
-      where: { active_status: true },
       orderBy: { code: "asc" },
     });
 

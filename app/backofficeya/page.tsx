@@ -1413,12 +1413,8 @@ export default function AdminDashboardPage() {
         setMenuProducts(json.products || []);
         setMenuMaterials(json.rawMaterials || []);
         setMenuTargetOutlet((prev) => {
-          if (prev && json.outlets?.some((o: any) => o.id === prev)) {
-            return prev;
-          }
-          if (menuTargetOutletRef.current && json.outlets?.some((o: any) => o.id === menuTargetOutletRef.current)) {
-            return menuTargetOutletRef.current;
-          }
+          if (prev) return prev;
+          if (menuTargetOutletRef.current) return menuTargetOutletRef.current;
           if (typeof window !== "undefined") {
             const saved = localStorage.getItem("poci_admin_menu_outlet");
             if (saved && json.outlets?.some((o: any) => o.id === saved)) {
