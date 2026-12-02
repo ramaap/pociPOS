@@ -227,6 +227,21 @@ export async function POST(req: Request) {
       }
     }
 
+    // Kosongkan sisa Larutan Premix Jasmine & Vanilla di akhir shift (dibuang untuk batch baru besok)
+    const premixMats = await prisma.rawMaterial.findMany({
+      where: { name: { in: ["Larutan Premix Jasmine", "Larutan Premix Vanilla"] } },
+      select: { id: true },
+    });
+    if (premixMats.length > 0) {
+      await prisma.boothStock.updateMany({
+        where: {
+          outlet_id,
+          raw_material_id: { in: premixMats.map((m) => m.id) },
+        },
+        data: { current_stock: 0 },
+      });
+    }
+
     // 7. Tandai Shift Kedai Selesai Ditutup (Closed)
     await prisma.outlet.update({
       where: { id: outlet_id },
