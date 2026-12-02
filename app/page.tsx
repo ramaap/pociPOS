@@ -1213,6 +1213,9 @@ export default function PosTerminalPage() {
     delta: number = 1,
     sugarLevel: "normal" | "less" | "tawar" = "normal"
   ): { canAdd: boolean; reason?: string } => {
+    if (isSimulationMode) {
+      return { canAdd: true };
+    }
     if (currentOutletObj?.shift_status === "closed") {
       return { canAdd: false, reason: "Shift kedai masih tutup. Silakan klik 'Opening Shift' terlebih dahulu." };
     }
