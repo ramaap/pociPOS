@@ -782,6 +782,7 @@ export default function AdminDashboardPage() {
   const [selectedMaterialId, setSelectedMaterialId] = useState<string>("");
   const [restockQty, setRestockQty] = useState<string>("");
   const [restockMode, setRestockMode] = useState<"add" | "return" | "booth_out" | "central_in" | "central_out" | "central_set">("add");
+  const [expandedClosingId, setExpandedClosingId] = useState<string | null>(null);
   const [restockNotes, setRestockNotes] = useState<string>("");
   const [restockMessage, setRestockMessage] = useState<string | null>(null);
 
@@ -6622,7 +6623,7 @@ export default function AdminDashboardPage() {
                             <th className="py-2.5 px-3">Kedai</th>
                             <th className="py-2.5 px-3">Fisik Cup (Reg / Jumbo)</th>
                             <th className="py-2.5 px-3">Sistem (Reg / Jumbo)</th>
-                            <th className="py-2.5 px-3">Kantong Teh (Fisik / Sist)</th>
+                            <th className="py-2.5 px-3">Larutan Premix (Fisik / Sist)</th>
                             <th className="py-2.5 px-3">Sisa Gula Cair (Fisik / Sist)</th>
                             <th className="py-2.5 px-3">Kas di Laci (Fisik / Sist)</th>
                             <th className="py-2.5 px-3">Selisih Cup</th>
@@ -6649,14 +6650,18 @@ export default function AdminDashboardPage() {
                               const isYellow = (c.waste_flag || hasCupSurplus || hasCashSurplus || hasSugarVariance) && !isRed;
                               const isMatched = !isRed && !isYellow && c.discrepancy_cup === 0 && (!c.discrepancy_cash || c.discrepancy_cash === 0) && Math.abs(sugarVariance) <= 50;
 
+                              const isExpanded = expandedClosingId === c.id;
+
                               return (
+                                <React.Fragment key={c.id}>
                                 <tr
-                                  key={c.id}
-                                  className={`font-mono transition ${isRed
-                                    ? "bg-rose-50/80 border-l-4 border-l-rose-500"
+                                  onClick={() => setExpandedClosingId(isExpanded ? null : c.id)}
+                                  title="Klik untuk lihat/tutup detail lengkap Blind Count & Catatan"
+                                  className={`font-mono transition cursor-pointer ${isRed
+                                    ? "bg-rose-50/80 border-l-4 border-l-rose-500 hover:bg-rose-100/70"
                                     : isYellow
-                                      ? "bg-amber-50/70 border-l-4 border-l-amber-500"
-                                      : "hover:bg-slate-50"
+                                      ? "bg-amber-50/70 border-l-4 border-l-amber-500 hover:bg-amber-100/60"
+                                      : "hover:bg-slate-100/70"
                                     }`}
                                 >
                                   <td className="py-2.5 px-3 text-slate-600 text-[11px] whitespace-nowrap">
@@ -6677,11 +6682,11 @@ export default function AdminDashboardPage() {
                                     {c.system_expected_cup_reg} / {c.system_expected_cup_jumbo}
                                   </td>
                                   <td className="py-2.5 px-3">
-                                    <strong>{c.actual_liquid_ml}</strong> kantong{" "}
-                                    <span className="text-slate-400">/ {c.system_expected_liquid_ml} kantong</span>
+                                    <strong>{Math.round(c.actual_liquid_ml ?? 0).toLocaleString("id-ID")}</strong> ml{" "}
+                                    <span className="text-slate-400">/ {Math.round(c.system_expected_liquid_ml ?? 0).toLocaleString("id-ID")} ml</span>
                                     {c.discrepancy_liquid !== undefined && c.discrepancy_liquid !== 0 && (
                                       <span className={`ml-1 text-[10px] font-bold ${c.discrepancy_liquid < 0 ? "text-rose-600" : "text-emerald-600"}`}>
-                                        ({c.discrepancy_liquid > 0 ? `+${c.discrepancy_liquid}` : c.discrepancy_liquid})
+                                        ({c.discrepancy_liquid > 0 ? `+${Math.round(c.discrepancy_liquid)}` : Math.round(c.discrepancy_liquid)} ml)
                                       </span>
                                     )}
                                   </td>
@@ -6747,8 +6752,46 @@ export default function AdminDashboardPage() {
                                         MATCHED
                                       </span>
                                     )}
+                                    <span className="text-[10px] text-slate-400 block text-center font-semibold">
+                                      {isExpanded ? "▲ Tutup Detail" : "▼ Lihat Detail"}
+                                    </span>
                                   </td>
                                 </tr>
+                                {isExpanded && (
+                                  <tr className="bg-slate-50/90 border-b border-slate-200">
+                                    <td colSpan={10} className="p-4">
+                                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-sans">
+                                        <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                                          <div className="font-extrabold text-slate-800 border-b border-slate-100 pb-1">
+                                            📦 Fisik Bahan &amp; Cup
+                                          </div>
+                                          <div>Cup Reguler: <strong>{c.actual_cup_reg}</strong> (Sistem: {c.system_expected_cup_reg})</div>
+                                          <div>Cup Jumbo: <strong>{c.actual_cup_jumbo}</strong> (Sistem: {c.system_expected_cup_jumbo})</div>
+                                          <div>Total Larutan Premix: <strong>{Math.round(c.actual_liquid_ml ?? 0).toLocaleString("id-ID")} ml</strong> (Sistem: {Math.round(c.system_expected_liquid_ml ?? 0).toLocaleString("id-ID")} ml)</div>
+                                          <div>Sisa Gula Cair: <strong>{Math.round(c.actual_sugar_ml ?? 0).toLocaleString("id-ID")} ml</strong> (Sistem: {Math.round(c.system_expected_sugar_ml ?? 0).toLocaleString("id-ID")} ml)</div>
+                                        </div>
+                                        <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                                          <div className="font-extrabold text-slate-800 border-b border-slate-100 pb-1">
+                                            💰 Rekonsiliasi Kas &amp; Selisih
+                                          </div>
+                                          <div>Kas Fisik Laci: <strong>Rp {Math.round(c.actual_cash ?? 0).toLocaleString("id-ID")}</strong></div>
+                                          <div>Kas Sistem: <strong>Rp {Math.round(c.system_expected_cash ?? 0).toLocaleString("id-ID")}</strong></div>
+                                          <div>Selisih Kas: <strong className={(c.discrepancy_cash ?? 0) < 0 ? "text-rose-600" : "text-emerald-700"}>Rp {Math.round(c.discrepancy_cash ?? 0).toLocaleString("id-ID")}</strong></div>
+                                          <div>Potongan Gaji / Hutang: <strong className="text-rose-700">{c.employee_debt > 0 ? formatRupiah(c.employee_debt) : "Rp 0"}</strong></div>
+                                        </div>
+                                        <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                                          <div className="font-extrabold text-slate-800 border-b border-slate-100 pb-1">
+                                            📝 Rincian Varian &amp; Catatan Insiden
+                                          </div>
+                                          <div className="text-slate-700 whitespace-pre-wrap break-words leading-relaxed">
+                                            {c.notes ? c.notes : <span className="text-slate-400 italic">Tidak ada catatan tambahan dari karyawan.</span>}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                                </React.Fragment>
                               );
                             })
                           )}
