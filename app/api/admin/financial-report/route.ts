@@ -11,6 +11,8 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "kantong teh": 6000, // Rp 6.000 / kantong jumbo (32 cup)
   "gula cair": 14, // Rp 14 / ml (~Rp 697 / porsi 50ml)
   "liquid tea premix": 3, // Rp 3 / ml (4 sachet Teh Jumbo @Rp 6.000 = Rp 24.000 / 8.000 ml)
+  "larutan premix jasmine": 3, // Rp 3 / ml
+  "larutan premix vanilla": 3, // Rp 3 / ml
   "teh jasmine jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
   "teh vanilla jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
 

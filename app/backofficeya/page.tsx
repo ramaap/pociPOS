@@ -781,12 +781,12 @@ export default function AdminDashboardPage() {
   const [restockOutletId, setRestockOutletId] = useState<string>("");
   const [selectedMaterialId, setSelectedMaterialId] = useState<string>("");
   const [restockQty, setRestockQty] = useState<string>("");
-  const [restockMode, setRestockMode] = useState<"add" | "return" | "central_in" | "central_out" | "central_set">("add");
+  const [restockMode, setRestockMode] = useState<"add" | "return" | "booth_out" | "central_in" | "central_out" | "central_set">("add");
   const [restockNotes, setRestockNotes] = useState<string>("");
   const [restockMessage, setRestockMessage] = useState<string | null>(null);
 
   const openRestockModal = (
-    mode: "add" | "return" | "central_in" | "central_out" | "central_set" = "add",
+    mode: "add" | "return" | "booth_out" | "central_in" | "central_out" | "central_set" = "add",
     materialId?: string,
     outletId?: string
   ) => {
@@ -2903,7 +2903,7 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    if ((restockMode === "add" || restockMode === "return") && !restockOutletId) {
+    if ((restockMode === "add" || restockMode === "return" || restockMode === "booth_out") && !restockOutletId) {
       setRestockMessage("Pilih kedai tujuan / asal terlebih dahulu.");
       return;
     }
@@ -10628,6 +10628,16 @@ export default function AdminDashboardPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setRestockMode("booth_out")}
+                className={`py-1.5 px-2 rounded-lg transition text-center ${restockMode === "booth_out"
+                  ? "bg-rose-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
+              >
+                - Kurangi Kedai
+              </button>
+              <button
+                type="button"
                 onClick={() => setRestockMode("central_set")}
                 className={`py-1.5 px-2 rounded-lg transition text-center col-span-2 sm:col-span-1 ${restockMode === "central_set"
                   ? "bg-slate-800 text-white shadow-xs"
@@ -10639,11 +10649,11 @@ export default function AdminDashboardPage() {
             </div>
 
             <form onSubmit={handleRestockSubmit} className="space-y-3.5 my-3">
-              {/* Kedai Dropdown (hanya untuk Kirim dan Retur) */}
-              {(restockMode === "add" || restockMode === "return") && (
+              {/* Kedai Dropdown (untuk Kirim, Retur, dan Kurangi Kedai) */}
+              {(restockMode === "add" || restockMode === "return" || restockMode === "booth_out") && (
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
-                    {restockMode === "add" ? "Kedai Tujuan Penerima:" : "Kedai Asal Retur:"}
+                    {restockMode === "add" ? "Kedai Tujuan Penerima:" : restockMode === "booth_out" ? "Kedai yang Dikurangi:" : "Kedai Asal Retur:"}
                   </label>
                   <select
                     value={restockOutletId}
@@ -10752,6 +10762,8 @@ export default function AdminDashboardPage() {
                 } else if (restockMode === "return") {
                   nextPusat = currentPusat + inputNum;
                   nextKedai = currentKedai - inputNum;
+                } else if (restockMode === "booth_out") {
+                  nextKedai = Math.max(0, currentKedai - inputNum);
                 } else if (restockMode === "central_in") {
                   nextPusat = currentPusat + inputNum;
                 } else if (restockMode === "central_out") {
@@ -10759,6 +10771,15 @@ export default function AdminDashboardPage() {
                 } else if (restockMode === "central_set") {
                   nextPusat = inputNum;
                 }
+
+                const isPremixJasmine = selMat?.name?.toLowerCase().includes("larutan premix jasmine");
+                const isPremixVanilla = selMat?.name?.toLowerCase().includes("larutan premix vanilla");
+                const autoSachetDeduct =
+                  (isPremixJasmine || isPremixVanilla) &&
+                  (restockMode === "central_in" || restockMode === "add") &&
+                  inputNum > 0
+                    ? Number((inputNum / 2000).toFixed(2))
+                    : 0;
 
                 const isGram = selMat?.unit === "gram";
                 const showPreview = restockMode === "central_set" ? restockQty !== "" : inputNum > 0;
@@ -10779,7 +10800,7 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
 
-                    {(restockMode === "add" || restockMode === "return") && (
+                    {(restockMode === "add" || restockMode === "return" || restockMode === "booth_out") && (
                       <div className="flex justify-between items-center text-slate-600 font-bold">
                         <span>Stok di Kedai:</span>
                         <span>
@@ -10792,6 +10813,13 @@ export default function AdminDashboardPage() {
                             </span>
                           )}
                         </span>
+                      </div>
+                    )}
+
+                    {autoSachetDeduct > 0 && (
+                      <div className="mt-1 p-2 bg-amber-50 border border-amber-300 rounded-xl text-[11px] text-amber-900 font-sans font-bold">
+                        🍵 Otomatis potong <strong>-{autoSachetDeduct} sachet</strong>{" "}
+                        {isPremixJasmine ? "Teh Jasmine Jumbo" : "Teh Vanilla Jumbo"} (rumus 4 sch = 8.000 ml).
                       </div>
                     )}
                   </div>

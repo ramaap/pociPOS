@@ -3,6 +3,79 @@ import { prisma } from "@/lib/prisma";
 import { getAdminPin } from "@/lib/pin";
 import { getCentralVault, mutateCentralCash, setCentralVaultCash } from "@/lib/centralCash";
 
+// Otomatis potong stok Teh Jumbo Sachet (4 sachet = 8.000 ml -> ml / 2000) saat input Larutan Premix Jasmine / Vanilla
+async function deductTeaSachetForPremix(
+  rawMatName: string,
+  addedMl: number,
+  location: string, // "central" atau outletId
+  notes?: string
+): Promise<string> {
+  if (addedMl <= 0) return "";
+  const lower = rawMatName.toLowerCase();
+  let sachetMatName = "";
+  if (lower.includes("larutan premix jasmine")) {
+    sachetMatName = "Teh Jasmine Jumbo";
+  } else if (lower.includes("larutan premix vanilla")) {
+    sachetMatName = "Teh Vanilla Jumbo";
+  } else {
+    return "";
+  }
+
+  const sachets = Number((addedMl / 2000).toFixed(2));
+  if (sachets <= 0) return "";
+
+  const sachetMat = await prisma.rawMaterial.findFirst({
+    where: { name: { contains: sachetMatName } },
+  });
+  if (!sachetMat) return "";
+
+  let deductedFrom = "Pusat";
+  let fromLoc = "central";
+
+  if (location !== "central") {
+    const boothSachet = await prisma.boothStock.findUnique({
+      where: {
+        outlet_id_raw_material_id: {
+          outlet_id: location,
+          raw_material_id: sachetMat.id,
+        },
+      },
+    });
+    if (boothSachet && boothSachet.current_stock >= sachets) {
+      const nextBooth = Number(Math.max(0, boothSachet.current_stock - sachets).toFixed(2));
+      await prisma.boothStock.update({
+        where: { id: boothSachet.id },
+        data: { current_stock: nextBooth },
+      });
+      deductedFrom = "Kedai";
+      fromLoc = location;
+    }
+  }
+
+  if (fromLoc === "central") {
+    const nextMaster = Number(Math.max(0, sachetMat.master_stock - sachets).toFixed(2));
+    await prisma.rawMaterial.update({
+      where: { id: sachetMat.id },
+      data: { master_stock: nextMaster },
+    });
+  }
+
+  await prisma.stockTransferLog.create({
+    data: {
+      raw_material_id: sachetMat.id,
+      from_location: fromLoc,
+      to_location: location,
+      quantity: sachets,
+      type: "tea_brew",
+      notes:
+        notes ||
+        `Otomatis potong -${sachets} sachet ${sachetMat.name} untuk pembuatan +${addedMl.toLocaleString("id-ID")} ml ${rawMatName}`,
+    },
+  });
+
+  return ` Otomatis potong -${sachets} sachet ${sachetMat.name} (${deductedFrom}).`;
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -255,9 +328,11 @@ export async function POST(req: Request) {
         },
       });
 
+      const premixNote = await deductTeaSachetForPremix(updated.name, targetQty, "central", notes);
+
       return NextResponse.json({
         success: true,
-        message: `Berhasil menerima pasokan +${targetQty.toLocaleString("id-ID")} ${updated.unit} ke Master Stock Gudang Pusat. Total stok pusat: ${updated.master_stock.toLocaleString("id-ID")} ${updated.unit}.`,
+        message: `Berhasil menerima pasokan +${targetQty.toLocaleString("id-ID")} ${updated.unit} ke Master Stock Gudang Pusat. Total stok pusat: ${updated.master_stock.toLocaleString("id-ID")} ${updated.unit}.${premixNote}`,
         rawMaterial: updated,
       });
     }
@@ -427,6 +502,58 @@ export async function POST(req: Request) {
       });
     }
 
+    // 5b. Mode: Booth Out (Pengurangan Stok Kedai Manual / Pemakaian Harian Tanpa Retur ke Pusat)
+    if (mode === "booth_out") {
+      if (targetQty <= 0) {
+        return NextResponse.json({ error: "Jumlah pengurangan harus lebih dari 0." }, { status: 400 });
+      }
+
+      const currentBoothStock = await prisma.boothStock.findUnique({
+        where: {
+          outlet_id_raw_material_id: {
+            outlet_id: outletId,
+            raw_material_id: rawMaterialId,
+          },
+        },
+      });
+
+      const availableInBooth = currentBoothStock?.current_stock || 0;
+      const nextBooth = Number(Math.max(0, availableInBooth - targetQty).toFixed(2));
+
+      const updatedBooth = await prisma.boothStock.upsert({
+        where: {
+          outlet_id_raw_material_id: {
+            outlet_id: outletId,
+            raw_material_id: rawMaterialId,
+          },
+        },
+        update: { current_stock: nextBooth },
+        create: {
+          outlet_id: outletId,
+          raw_material_id: rawMaterialId,
+          current_stock: nextBooth,
+        },
+        include: { outlet: true, raw_material: true },
+      });
+
+      await prisma.stockTransferLog.create({
+        data: {
+          raw_material_id: rawMaterialId,
+          from_location: outletId,
+          to_location: "usage",
+          quantity: targetQty,
+          type: "booth_out",
+          notes: notes || `Pengurangan manual harian ${rawMat.name} di ${outlet.name}`,
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Berhasil mengurangi -${targetQty.toLocaleString("id-ID")} ${rawMat.unit} ${rawMat.name} di ${outlet.name}. Sisa stok kedai: ${updatedBooth.current_stock.toLocaleString("id-ID")} ${rawMat.unit}.`,
+        boothStock: updatedBooth,
+      });
+    }
+
     // 6. Mode: Set (Ubah Jumlah Stok di Kedai -> Selisih mutasi otomatis memotong / menambah Master Stock)
     if (mode === "set") {
       const currentBoothStock = await prisma.boothStock.findUnique({
@@ -491,9 +618,11 @@ export async function POST(req: Request) {
         ? `Stok kedai bertambah +${delta} ${rawMat.unit} (Master Stock Pusat terpotong -${delta}, sisa: ${updatedMaster.master_stock.toLocaleString("id-ID")} ${rawMat.unit}).`
         : `Stok kedai berkurang -${Math.abs(delta)} ${rawMat.unit} (Master Stock Pusat bertambah +${Math.abs(delta)}, total: ${updatedMaster.master_stock.toLocaleString("id-ID")} ${rawMat.unit}).`;
 
+      const premixNote = delta > 0 ? await deductTeaSachetForPremix(rawMat.name, delta, outletId, notes) : "";
+
       return NextResponse.json({
         success: true,
-        message: `Stok ${updatedBooth.raw_material.name} di ${updatedBooth.outlet.name} diset menjadi ${targetQty.toLocaleString("id-ID")} ${updatedBooth.raw_material.unit}. ${mutasiMsg}`,
+        message: `Stok ${updatedBooth.raw_material.name} di ${updatedBooth.outlet.name} diset menjadi ${targetQty.toLocaleString("id-ID")} ${updatedBooth.raw_material.unit}. ${mutasiMsg}${premixNote}`,
         boothStock: updatedBooth,
         rawMaterial: updatedMaster,
       });
@@ -554,9 +683,11 @@ export async function POST(req: Request) {
       warningText = ` ⚠️ Perhatian: Master stock di Gudang Pusat kini negatif (${updatedMaster.master_stock.toLocaleString("id-ID")} ${updatedMaster.unit}). Segera lakukan penerimaan pasokan supplier!`;
     }
 
+    const premixNote = await deductTeaSachetForPremix(rawMat.name, targetQty, outletId, notes);
+
     return NextResponse.json({
       success: true,
-      message: `Berhasil restock ${updatedBooth.raw_material.name} sebanyak +${targetQty.toLocaleString("id-ID")} ${updatedBooth.raw_material.unit} ke ${updatedBooth.outlet.name}. Master Stock terpotong -${targetQty.toLocaleString("id-ID")} (Sisa Pusat: ${updatedMaster.master_stock.toLocaleString("id-ID")} ${updatedMaster.unit}).${warningText}`,
+      message: `Berhasil restock ${updatedBooth.raw_material.name} sebanyak +${targetQty.toLocaleString("id-ID")} ${updatedBooth.raw_material.unit} ke ${updatedBooth.outlet.name}. Master Stock terpotong -${targetQty.toLocaleString("id-ID")} (Sisa Pusat: ${updatedMaster.master_stock.toLocaleString("id-ID")} ${updatedMaster.unit}).${premixNote}${warningText}`,
       boothStock: updatedBooth,
       rawMaterial: updatedMaster,
     });
