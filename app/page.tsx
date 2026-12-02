@@ -1343,12 +1343,25 @@ export default function PosTerminalPage() {
     return cart.some((i) => !i.isPromoFree && i.quantity > 0 && isFruitTea(i.product));
   }, [cart]);
 
-  const getEffectiveItemPrice = (item: { product: Product; isPromoFree?: boolean }) => {
+  const tebusDiscountTargetId = useMemo(() => {
+    if (!isFruitTebusActive || !hasFruitTeaInCart) return null;
+    return cart.find((i) => !i.isPromoFree && i.quantity > 0 && isEsTehJumbo(i.product))?.id ?? null;
+  }, [cart, isFruitTebusActive, hasFruitTeaInCart]);
+
+  const getEffectiveItemPrice = (item: { id?: string; product: Product; isPromoFree?: boolean }) => {
     if (item.isPromoFree) return 0;
-    if (isFruitTebusActive && hasFruitTeaInCart && isEsTehJumbo(item.product)) {
+    if (tebusDiscountTargetId && item.id === tebusDiscountTargetId && isEsTehJumbo(item.product)) {
       return 4000;
     }
     return item.product.price;
+  };
+
+  const getItemSubtotal = (item: { id?: string; product: Product; quantity: number; isPromoFree?: boolean }) => {
+    if (item.isPromoFree) return 0;
+    if (tebusDiscountTargetId && item.id === tebusDiscountTargetId && isEsTehJumbo(item.product)) {
+      return 4000 + Math.max(0, item.quantity - 1) * item.product.price;
+    }
+    return item.product.price * item.quantity;
   };
 
   const addToCart = (product: Product, sugarLevel: "normal" | "less" | "tawar" = "normal") => {
@@ -1977,7 +1990,7 @@ export default function PosTerminalPage() {
   };
 
   const totalAmount = cart.reduce((sum, item) => {
-    return sum + getEffectiveItemPrice(item) * item.quantity;
+    return sum + getItemSubtotal(item);
   }, 0);
 
   const totalCupsCount = cart.reduce(
@@ -2031,7 +2044,7 @@ export default function PosTerminalPage() {
       outletName: currentOutlet?.name || "Es Teh Poci",
       outletCode: currentOutlet?.code || "OUT-01",
       outletAddress: currentOutlet?.address || "Booth Minimarket",
-      items: expandedCart.map((i) => {
+      items: expandedCart.flatMap((i) => {
         const sugarLabel =
           i.product.name.includes("Topping")
             ? ""
@@ -2040,21 +2053,40 @@ export default function PosTerminalPage() {
             : i.sugarLevel === "less"
             ? " (Less Sugar)"
             : "";
+        const isTebusTarget = !!(tebusDiscountTargetId && (i as { id?: string }).id === tebusDiscountTargetId && isEsTehJumbo(i.product));
+        if (isTebusTarget && i.quantity > 1) {
+          return [
+            {
+              name: `${formatProductName(i.product.name)}${sugarLabel} [TEBUS MURAH]`,
+              quantity: 1,
+              price: 4000,
+              subtotal: 4000,
+              notes: i.notes?.trim() || undefined,
+            },
+            {
+              name: `${formatProductName(i.product.name)}${sugarLabel}`,
+              quantity: i.quantity - 1,
+              price: i.product.price,
+              subtotal: (i.quantity - 1) * i.product.price,
+              notes: i.notes?.trim() || undefined,
+            },
+          ];
+        }
         const promoLabel = i.isPromoVoucher
           ? " [VOUCHER STRUK]"
           : i.isPromoFree
           ? " [PROMO GRATIS]"
-          : isFruitTebusActive && hasFruitTeaInCart && isEsTehJumbo(i.product)
+          : isTebusTarget
           ? " [TEBUS MURAH]"
           : "";
-        const effectivePrice = getEffectiveItemPrice(i);
-        return {
+        const effectivePrice = getEffectiveItemPrice(i as { id?: string; product: Product; isPromoFree?: boolean });
+        return [{
           name: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
           quantity: i.quantity,
           price: effectivePrice,
           subtotal: i.quantity * effectivePrice,
           notes: i.notes?.trim() || undefined,
-        };
+        }];
       }),
       totalAmount,
       paymentMethod,
@@ -2070,16 +2102,43 @@ export default function PosTerminalPage() {
         .filter((i) => !i.isPromoFree && !i.isPromoVoucher && (i.product?.price || 0) > 0)
         .reduce((acc, curr) => acc + curr.quantity, 0);
 
-      const payloadItems = expandedCart.map((i) => ({
-        productId: i.product.id,
-        quantity: i.quantity,
-        sugarLevel: i.sugarLevel || "normal",
-        notes: i.notes?.trim() || undefined,
-        unitPrice: getEffectiveItemPrice(i),
-        isPromoFree: !!i.isPromoFree,
-        isPromoVoucher: !!i.isPromoVoucher,
-        voucherCode: i.voucherCode,
-      }));
+      const payloadItems = expandedCart.flatMap((i) => {
+        const isTebusTarget = !!(tebusDiscountTargetId && (i as { id?: string }).id === tebusDiscountTargetId && isEsTehJumbo(i.product));
+        if (isTebusTarget && i.quantity > 1) {
+          return [
+            {
+              productId: i.product.id,
+              quantity: 1,
+              sugarLevel: i.sugarLevel || "normal",
+              notes: i.notes?.trim() || undefined,
+              unitPrice: 4000,
+              isPromoFree: false,
+              isPromoVoucher: false,
+              voucherCode: i.voucherCode,
+            },
+            {
+              productId: i.product.id,
+              quantity: i.quantity - 1,
+              sugarLevel: i.sugarLevel || "normal",
+              notes: i.notes?.trim() || undefined,
+              unitPrice: i.product.price,
+              isPromoFree: false,
+              isPromoVoucher: false,
+              voucherCode: i.voucherCode,
+            },
+          ];
+        }
+        return [{
+          productId: i.product.id,
+          quantity: i.quantity,
+          sugarLevel: i.sugarLevel || "normal",
+          notes: i.notes?.trim() || undefined,
+          unitPrice: getEffectiveItemPrice(i as { id?: string; product: Product; isPromoFree?: boolean }),
+          isPromoFree: !!i.isPromoFree,
+          isPromoVoucher: !!i.isPromoVoucher,
+          voucherCode: i.voucherCode,
+        }];
+      });
 
       const issuedVouchers = cart
         .filter((i) => i.isPromoVoucher && i.voucherCode)
@@ -2093,7 +2152,7 @@ export default function PosTerminalPage() {
       // WRITE-AHEAD PERSISTENCE:
       // Simpan langsung ke antrean offline sebelum network call untuk menjamin zero data loss
       const txOfflineId = `tx_${selectedOutletId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const offlineItems = expandedCart.map((i) => {
+      const offlineItems = expandedCart.flatMap((i) => {
         const sugarLabel =
           i.product.name.includes("Topping")
             ? ""
@@ -2102,15 +2161,42 @@ export default function PosTerminalPage() {
             : i.sugarLevel === "less"
             ? " (Less Sugar)"
             : "";
+        const isTebusTarget = !!(tebusDiscountTargetId && (i as { id?: string }).id === tebusDiscountTargetId && isEsTehJumbo(i.product));
+        if (isTebusTarget && i.quantity > 1) {
+          return [
+            {
+              productId: i.product.id,
+              productName: `${formatProductName(i.product.name)}${sugarLabel} [TEBUS MURAH]`,
+              quantity: 1,
+              price: 4000,
+              sugarLevel: i.sugarLevel || "normal",
+              isPromoFree: false,
+              isPromoVoucher: false,
+              voucherCode: i.voucherCode,
+              notes: i.notes?.trim() || undefined,
+            },
+            {
+              productId: i.product.id,
+              productName: `${formatProductName(i.product.name)}${sugarLabel}`,
+              quantity: i.quantity - 1,
+              price: i.product.price,
+              sugarLevel: i.sugarLevel || "normal",
+              isPromoFree: false,
+              isPromoVoucher: false,
+              voucherCode: i.voucherCode,
+              notes: i.notes?.trim() || undefined,
+            },
+          ];
+        }
         const promoLabel = i.isPromoVoucher
           ? " [VOUCHER STRUK]"
           : i.isPromoFree
           ? " [PROMO GRATIS]"
-          : isFruitTebusActive && hasFruitTeaInCart && isEsTehJumbo(i.product)
+          : isTebusTarget
           ? " [TEBUS MURAH]"
           : "";
-        const effectivePrice = getEffectiveItemPrice(i);
-        return {
+        const effectivePrice = getEffectiveItemPrice(i as { id?: string; product: Product; isPromoFree?: boolean });
+        return [{
           productId: i.product.id,
           productName: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
           quantity: i.quantity,
@@ -2120,7 +2206,7 @@ export default function PosTerminalPage() {
           isPromoVoucher: !!i.isPromoVoucher,
           voucherCode: i.voucherCode,
           notes: i.notes?.trim() || undefined,
-        };
+        }];
       });
 
       saveOfflineTransaction({
@@ -3865,10 +3951,16 @@ export default function PosTerminalPage() {
                                 </span>
                               </>
                             ) : getEffectiveItemPrice(item) < item.product.price ? (
-                              <>
-                                <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
-                                <span className="text-amber-700 font-black">{formatRupiah(getEffectiveItemPrice(item))} (TEBUS MURAH)</span>
-                              </>
+                              item.quantity > 1 ? (
+                                <span className="text-amber-700 font-black">
+                                  1x {formatRupiah(4000)} (TEBUS MURAH) + {item.quantity - 1}x {formatRupiah(item.product.price)}
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
+                                  <span className="text-amber-700 font-black">{formatRupiah(getEffectiveItemPrice(item))} (TEBUS MURAH)</span>
+                                </>
+                              )
                             ) : (
                               <span className="text-emerald-700 font-semibold">{formatRupiah(item.product.price)}</span>
                             )}
@@ -4411,10 +4503,16 @@ export default function PosTerminalPage() {
                                 </span>
                               </>
                             ) : getEffectiveItemPrice(item) < item.product.price ? (
-                              <>
-                                <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
-                                <span className="text-amber-700 font-black">{formatRupiah(getEffectiveItemPrice(item))} (TEBUS MURAH)</span>
-                              </>
+                              item.quantity > 1 ? (
+                                <span className="text-amber-700 font-black">
+                                  1x {formatRupiah(4000)} (TEBUS MURAH) + {item.quantity - 1}x {formatRupiah(item.product.price)}
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
+                                  <span className="text-amber-700 font-black">{formatRupiah(getEffectiveItemPrice(item))} (TEBUS MURAH)</span>
+                                </>
+                              )
                             ) : (
                               <span className="text-emerald-700 font-semibold">{formatRupiah(item.product.price)}</span>
                             )}
