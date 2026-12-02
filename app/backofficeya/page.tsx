@@ -6201,8 +6201,9 @@ export default function AdminDashboardPage() {
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {[...uniqueMaterials]
                   .filter((mat: any) =>
-                    !centralStockSearch.trim() ||
-                    mat.name.toLowerCase().includes(centralStockSearch.trim().toLowerCase())
+                    !mat.name.toLowerCase().includes("larutan premix") &&
+                    (!centralStockSearch.trim() ||
+                      mat.name.toLowerCase().includes(centralStockSearch.trim().toLowerCase()))
                   )
                   .sort((a: any, b: any) => {
                     if (centralStockSort === "stock_asc") return (a.master_stock || 0) - (b.master_stock || 0);
@@ -10302,6 +10303,17 @@ export default function AdminDashboardPage() {
                 const isGram = singleStockMaterial.unit === "gram";
                 const isMl = singleStockMaterial.unit === "ml";
                 const unitStr = singleStockMaterial.unit;
+                const matLower = singleStockMaterial.name.toLowerCase();
+                const isPremix = matLower.includes("larutan premix jasmine") || matLower.includes("larutan premix vanilla");
+                const targetSachetName = matLower.includes("vanilla") ? "Teh Vanilla Jumbo" : "Teh Jasmine Jumbo";
+                const sachetMat = isPremix
+                  ? uniqueMaterials.find((m: any) => m.name.toLowerCase().includes(targetSachetName.toLowerCase()))
+                  : null;
+                const currentSachetPusat = sachetMat?.master_stock || 0;
+                const targetOutletObj = data?.outlets.find((o) => o.id === singleStockOutlet.id);
+                const isShiftClosed = targetOutletObj?.shift_status === "closed";
+                const sachetDelta = isPremix && isShiftClosed ? Number((deltaKedai / 2000).toFixed(2)) : 0;
+                const nextSachetPusat = Math.max(0, Number((currentSachetPusat - sachetDelta).toFixed(2)));
 
                 const fmtVal = (num: number) => {
                   if (isGram) return `${(num / 1000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} kg (${num.toLocaleString("id-ID")} gr)`;
@@ -10323,20 +10335,51 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
 
-                    <div className="flex justify-between items-center text-slate-700 font-bold pt-1 border-t border-slate-200">
-                      <span>Gudang Pusat (Master Stock):</span>
-                      <span>
-                        {fmtVal(currentPusat)}
-                        {((singleStockMode === "set" && inputVal !== currentKedai) || ((singleStockMode === "add" || singleStockMode === "return") && inputVal > 0)) && (
-                          <span className={`ml-2 font-black ${nextPusat > currentPusat ? "text-emerald-700" : nextPusat < 0 ? "text-rose-600" : "text-amber-700"}`}>
-                            ➔ {fmtVal(nextPusat)} ({nextPusat >= currentPusat ? `+${nextPusat - currentPusat}` : `-${currentPusat - nextPusat}`})
-                          </span>
-                        )}
-                      </span>
-                    </div>
+                    {isPremix ? (
+                      <div className="flex justify-between items-center text-slate-700 font-bold pt-1 border-t border-slate-200">
+                        <span>{targetSachetName} (Stockist):</span>
+                        <span>
+                          {currentSachetPusat} sachet
+                          {sachetDelta !== 0 && (
+                            <span className={`ml-2 font-black ${sachetDelta > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                              ➔ {nextSachetPusat} sachet ({sachetDelta > 0 ? `-${sachetDelta}` : `+${Math.abs(sachetDelta)}`})
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between items-center text-slate-700 font-bold pt-1 border-t border-slate-200">
+                        <span>Gudang Pusat (Master Stock):</span>
+                        <span>
+                          {fmtVal(currentPusat)}
+                          {((singleStockMode === "set" && inputVal !== currentKedai) || ((singleStockMode === "add" || singleStockMode === "return") && inputVal > 0)) && (
+                            <span className={`ml-2 font-black ${nextPusat > currentPusat ? "text-emerald-700" : nextPusat < 0 ? "text-rose-600" : "text-amber-700"}`}>
+                              ➔ {fmtVal(nextPusat)} ({nextPusat >= currentPusat ? `+${nextPusat - currentPusat}` : `-${currentPusat - nextPusat}`})
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    )}
 
                     {/* Penjelasan Logis Visual */}
-                    {singleStockMode === "set" && inputVal !== currentKedai && (
+                    {isPremix && deltaKedai !== 0 && (
+                      <div className={`p-2 rounded-xl text-[11px] font-sans font-bold flex items-center gap-1.5 ${
+                        isShiftClosed
+                          ? "bg-emerald-100/80 text-emerald-950 border border-emerald-300"
+                          : "bg-amber-100/80 text-amber-950 border border-amber-300"
+                      }`}>
+                        <span>{isShiftClosed ? "🍵" : "ℹ️"}</span>
+                        <span>
+                          {isShiftClosed
+                            ? sachetDelta > 0
+                              ? `Toko Tutup: Otomatis potong -${sachetDelta} sachet ${targetSachetName} di Stockist (4 sch = 8.000 ml).`
+                              : `Toko Tutup: Koreksi turun kembalikan +${Math.abs(sachetDelta)} sachet ${targetSachetName} ke Stockist.`
+                            : `Toko Sudah Buka: Hanya koreksi stok kedai, tidak memotong sachet Stockist.`}
+                        </span>
+                      </div>
+                    )}
+
+                    {!isPremix && singleStockMode === "set" && inputVal !== currentKedai && (
                       <div className={`p-2 rounded-xl text-[11px] font-sans font-bold flex items-center gap-1.5 ${deltaKedai < 0
                         ? "bg-amber-100/80 text-amber-950 border border-amber-300"
                         : "bg-emerald-100/80 text-emerald-950 border border-emerald-300"
@@ -10379,11 +10422,14 @@ export default function AdminDashboardPage() {
               {(() => {
                 const isGram = singleStockMaterial.unit === "gram";
                 const isMl = singleStockMaterial.unit === "ml";
+                const isPremixChips = singleStockMaterial.name.toLowerCase().includes("larutan premix");
                 const chips = isGram
                   ? [1000, 2000, 5000, 10000, 15000, 20000]
-                  : isMl
-                    ? [500, 1000, 1600, 3200, 5000]
-                    : [10, 20, 50, 100, 150, 200];
+                  : isPremixChips
+                    ? [2000, 4000, 8000, 12000, 16000]
+                    : isMl
+                      ? [500, 1000, 1600, 3200, 5000]
+                      : [10, 20, 50, 100, 150, 200];
 
                 return (
                   <div className="flex flex-wrap gap-1.5">
