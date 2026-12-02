@@ -176,6 +176,40 @@ export default function PosTerminalPage() {
   const [todayCupsSold, setTodayCupsSold] = useState<number>(0);
   // Uang Cash (Tunai) Masuk dari Penjualan Hari Ini
   const [todayCashIn, setTodayCashIn] = useState<number>(0);
+  const [isLocalHistoryOpen, setIsLocalHistoryOpen] = useState<boolean>(false);
+
+  interface LocalSaleRecord {
+    orderId: string;
+    offlineId: string;
+    timestamp: string;
+    items: Array<{ name: string; quantity: number; price: number; subtotal: number }>;
+    totalAmount: number;
+    paymentMethod: "Cash" | "QRIS";
+  }
+
+  const getLocalSaleHistory = (outletId: string): LocalSaleRecord[] => {
+    if (typeof window === "undefined" || !outletId) return [];
+    try {
+      const raw = localStorage.getItem(`poci_local_sales_history_${outletId}`);
+      if (!raw) return [];
+      const parsed: LocalSaleRecord[] = JSON.parse(raw);
+      const todayStr = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
+      return Array.isArray(parsed)
+        ? parsed.filter((r) => new Date(r.timestamp).toLocaleDateString("en-CA") === todayStr)
+        : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const saveLocalSaleHistory = (outletId: string, record: LocalSaleRecord) => {
+    if (typeof window === "undefined" || !outletId) return;
+    try {
+      const existing = getLocalSaleHistory(outletId).filter((r) => r.offlineId !== record.offlineId);
+      const updated = [record, ...existing].slice(0, 200);
+      localStorage.setItem(`poci_local_sales_history_${outletId}`, JSON.stringify(updated));
+    } catch {}
+  };
 
   // Pantun Semangat Gemini AI (Update Otomatis Tiap 15 Menit)
   const [pantunText, setPantunText] = useState<string>("");
@@ -2063,6 +2097,19 @@ export default function PosTerminalPage() {
           localStorage.setItem("cached_poci_today_cups_" + selectedOutletId, String(updated));
           return updated;
         });
+        saveLocalSaleHistory(selectedOutletId, {
+          orderId: receiptToPrint.orderId,
+          offlineId: txOfflineId,
+          timestamp: receiptToPrint.timestamp,
+          items: receiptToPrint.items.map((it) => ({
+            name: it.name,
+            quantity: it.quantity,
+            price: it.price,
+            subtotal: it.subtotal,
+          })),
+          totalAmount: receiptToPrint.totalAmount,
+          paymentMethod: receiptToPrint.paymentMethod,
+        });
         setPendingSyncCount(getPendingTransactions().length);
         setLastDeductions(deductions);
         setCompletedReceipt({
@@ -2129,7 +2176,20 @@ export default function PosTerminalPage() {
           // Client error valid (400, 422, stok kurang, dll) -> Batalkan antrean offline dan tampilkan error
           const data = await res.json();
           removePendingTransaction(txOfflineId);
-          setPendingSyncCount(getPendingTransactions().length);
+          saveLocalSaleHistory(selectedOutletId, {
+          orderId: receiptToPrint.orderId,
+          offlineId: txOfflineId,
+          timestamp: receiptToPrint.timestamp,
+          items: receiptToPrint.items.map((it) => ({
+            name: it.name,
+            quantity: it.quantity,
+            price: it.price,
+            subtotal: it.subtotal,
+          })),
+          totalAmount: receiptToPrint.totalAmount,
+          paymentMethod: receiptToPrint.paymentMethod,
+        });
+        setPendingSyncCount(getPendingTransactions().length);
           const errMsg = data.error || "Gagal checkout transaksi.";
           if (data.problematicProductIds && Array.isArray(data.problematicProductIds) && data.problematicProductIds.length > 0) {
             const shouldRemove = confirm(
@@ -3005,14 +3065,22 @@ export default function PosTerminalPage() {
                 ) : null}
               </button>
 
-              {/* 3. Terjual Berapa Per Hari */}
-              <div className="px-2.5 py-1.5 bg-emerald-50 rounded-lg text-emerald-900 font-bold border border-emerald-300 flex items-center justify-between sm:justify-start gap-1.5 shadow-2xs">
+              {/* 3. Terjual Berapa Per Hari + Riwayat Lokal Tablet */}
+              <button
+                type="button"
+                onClick={() => setIsLocalHistoryOpen(true)}
+                title="Klik untuk melihat riwayat transaksi lokal hari ini di tablet"
+                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 rounded-lg text-emerald-900 font-bold border border-emerald-300 flex items-center justify-between sm:justify-start gap-1.5 shadow-2xs cursor-pointer transition"
+              >
                 <span className="flex items-center gap-1 text-emerald-700">
                   <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                   <span>Terjual:</span>
                 </span>
                 <strong>{todayCupsSold} cup</strong>
-              </div>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-200/80 text-emerald-900 font-extrabold">
+                  Riwayat
+                </span>
+              </button>
 
               {/* 4. Uang di Laci Kasir */}
               <div
@@ -6554,6 +6622,141 @@ export default function PosTerminalPage() {
           </div>
         </div>
       )}
+
+      {/* ============================================================== */}
+      {/* MODAL: RIWAYAT PENJUALAN LOKAL TABLET HARI INI                 */}
+      {/* ============================================================== */}
+      {isLocalHistoryOpen && (() => {
+        const localHistory = getLocalSaleHistory(selectedOutletId);
+        const pendingIds = new Set(getPendingTransactions().map((t) => t.offlineId));
+        const totalCash = localHistory
+          .filter((r) => r.paymentMethod === "Cash")
+          .reduce((s, r) => s + r.totalAmount, 0);
+        const totalQris = localHistory
+          .filter((r) => r.paymentMethod === "QRIS")
+          .reduce((s, r) => s + r.totalAmount, 0);
+        const totalCupsLocal = localHistory.reduce(
+          (s, r) => s + r.items.reduce((is, it) => is + (it.name.includes("Topping") ? 0 : it.quantity), 0),
+          0
+        );
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-900">
+                    Riwayat Checkout Lokal (Tablet)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Catatan transaksi hari ini di {currentOutletObj?.name || "kedai"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsLocalHistoryOpen(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 my-3 shrink-0 text-xs">
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500 font-bold">Total Order</div>
+                  <div className="font-black text-slate-900 text-sm">
+                    {localHistory.length} ({totalCupsLocal} cup)
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <div className="text-emerald-700 font-bold">Cash</div>
+                  <div className="font-black text-emerald-950 text-sm font-mono">
+                    {formatRupiah(totalCash)}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200">
+                  <div className="text-sky-700 font-bold">QRIS</div>
+                  <div className="font-black text-sky-950 text-sm font-mono">
+                    {formatRupiah(totalQris)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                {localHistory.length === 0 ? (
+                  <div className="text-center py-10 text-xs text-slate-400 font-semibold">
+                    Belum ada transaksi tercatat di memori lokal tablet hari ini.
+                  </div>
+                ) : (
+                  localHistory.map((rec) => {
+                    const isPending = pendingIds.has(rec.offlineId);
+                    return (
+                      <div
+                        key={rec.offlineId}
+                        className="p-3 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-1.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 font-mono font-bold text-slate-900">
+                            <span>{rec.orderId}</span>
+                            <span className="text-slate-400">·</span>
+                            <span className="text-slate-600">
+                              {new Date(rec.timestamp).toLocaleTimeString("id-ID", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                rec.paymentMethod === "Cash"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-sky-100 text-sky-800"
+                              }`}
+                            >
+                              {rec.paymentMethod}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                isPending
+                                  ? "bg-amber-200 text-amber-950"
+                                  : "bg-emerald-600 text-white"
+                              }`}
+                            >
+                              {isPending ? "Offline (Antrean)" : "Tersinkron ✓"}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="text-slate-700">
+                          {rec.items.map((it, idx) => (
+                            <span key={idx}>
+                              {idx > 0 ? ", " : ""}
+                              <strong>{it.quantity}x</strong> {it.name}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="font-mono font-black text-slate-900 text-right">
+                          {formatRupiah(rec.totalAmount)}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="pt-3 mt-3 border-t border-slate-100 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsLocalHistoryOpen(false)}
+                  className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================== */}
       {/* LANDING PAGE DETAIL PESANAN SETELAH STRUK SELESAI TER-PRINT    */}
