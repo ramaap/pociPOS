@@ -2104,27 +2104,32 @@ export default function PosTerminalPage() {
         });
         clearTimeout(timeoutId);
 
-        if (res.ok) {
-          // Berhasil tersinkron langsung ke server -> hapus dari antrean offline
-          removePendingTransaction(txOfflineId);
+        const contentType = res.headers.get("content-type") || "";
+        if (res.ok && contentType.includes("application/json")) {
           const data = await res.json();
-          applyLocalSuccessState(false, data.inventoryDeductions || []);
-          loadData();
-          try {
-            localStorage.setItem("poci_sync_event", String(Date.now()));
-            const ch = new BroadcastChannel("poci_pos_sync");
-            ch.postMessage({ type: "TRANSACTION_COMPLETED", timestamp: Date.now() });
-            ch.close();
-          } catch {}
-        } else if (res.status >= 500) {
-          // Server error (500 / 502 / 503 / SQLite busy) -> Transaksi tetap aman di antrean offline
-          console.warn("Server 5xx error, keeping in offline queue:", res.status);
+          if (data?.success || data?.synced) {
+            // Berhasil tersinkron dan terkonfirmasi JSON -> baru hapus dari antrean offline
+            removePendingTransaction(txOfflineId);
+            applyLocalSuccessState(false, data.inventoryDeductions || []);
+            loadData();
+            try {
+              localStorage.setItem("poci_sync_event", String(Date.now()));
+              const ch = new BroadcastChannel("poci_pos_sync");
+              ch.postMessage({ type: "TRANSACTION_COMPLETED", timestamp: Date.now() });
+              ch.close();
+            } catch {}
+          } else {
+            applyLocalSuccessState(true);
+          }
+        } else if (res.status >= 500 || res.status === 401 || res.status === 403 || !contentType.includes("application/json")) {
+          // Server 5xx, sesi auth/gate habis, atau redirect HTML Cloudflare -> Transaksi tetap aman di antrean offline
+          console.warn("Checkout fallback to offline queue, status:", res.status);
           applyLocalSuccessState(true);
         } else {
-          // Client error (400, 422, dll) -> Batalkan antrean offline dan tampilkan error
+          // Client error valid (400, 422, stok kurang, dll) -> Batalkan antrean offline dan tampilkan error
+          const data = await res.json();
           removePendingTransaction(txOfflineId);
           setPendingSyncCount(getPendingTransactions().length);
-          const data = await res.json();
           const errMsg = data.error || "Gagal checkout transaksi.";
           if (data.problematicProductIds && Array.isArray(data.problematicProductIds) && data.problematicProductIds.length > 0) {
             const shouldRemove = confirm(
@@ -2571,9 +2576,10 @@ export default function PosTerminalPage() {
                 <button
                   type="button"
                   onClick={handleSync}
-                  className="flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-400 hover:bg-amber-500 text-slate-950 transition shadow shrink-0"
+                  disabled={isSyncing}
+                  className="flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-400 hover:bg-amber-500 text-slate-950 transition shadow shrink-0 cursor-pointer disabled:opacity-60"
                 >
-                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <RefreshCw className={`w-3 h-3 ${isSyncing ? "animate-spin" : ""}`} />
                   <span>Sync ({pendingSyncCount})</span>
                 </button>
               )}
@@ -2860,9 +2866,10 @@ export default function PosTerminalPage() {
               <button
                 type="button"
                 onClick={handleSync}
-                className="flex items-center space-x-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-500 text-slate-950 transition shadow shrink-0"
+                disabled={isSyncing}
+                className="flex items-center space-x-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-500 text-slate-950 transition shadow shrink-0 cursor-pointer disabled:opacity-60"
               >
-                <RefreshCw className="w-3 h-3 animate-spin" />
+                <RefreshCw className={`w-3 h-3 ${isSyncing ? "animate-spin" : ""}`} />
                 <span>Sync ({pendingSyncCount})</span>
               </button>
             )}
@@ -2879,7 +2886,7 @@ export default function PosTerminalPage() {
               Ada <strong>{pendingSyncCount} transaksi</strong> tersimpan di memori offline tablet (belum tersinkron ke server).
             </span>
             {syncErrorMessage && (
-              <span className="text-[11px] font-medium text-rose-950 bg-amber-300 px-2 py-0.5 rounded border border-amber-600 truncate max-w-xs sm:max-w-md">
+              <span className="text-[11px] font-medium text-rose-950 bg-amber-300 px-2 py-0.5 rounded border border-amber-600 break-words">
                 Info: {syncErrorMessage}
               </span>
             )}
