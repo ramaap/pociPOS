@@ -1,30 +1,47 @@
 @echo off
+if "%~1"=="--tunnel" goto tunnel_loop
+
 title ES TEH POCI - SERVER & TUNNEL LAUNCHER
+cd /d "%~dp0"
+
 echo ========================================================
 echo    MENJALANKAN SERVER KASIR & CLOUDFLARE TUNNEL
+echo    (Mode Auto-Restart Aktif)
 echo ========================================================
 echo.
 
-cd /d "%~dp0"
+echo running > "%~dp0.server-running"
 
-echo [1/2] Menjalankan Server POS (Port 3000, Localhost Only)...
-start "POCI Next.js Server" cmd /k "npx next start -H 127.0.0.1"
+echo [1/2] Menjalankan Server POS (Port 3000, Auto-Restart)...
+start "TehPoci Server (Auto-Restart)" cmd /c "%~dp0START-SERVER.bat"
 
 timeout /t 3 /nobreak >nul
 
-echo [2/2] Menjalankan Cloudflare Tunnel (kasir.ya-kasir-tehpoci.my.id)...
-start "POCI Cloudflare Tunnel" cmd /k "cloudflared tunnel --config "%USERPROFILE%\.cloudflared\config.yml" run tehpoci-pos"
+echo [2/2] Menjalankan Cloudflare Tunnel (kasir.ya-kasir-tehpoci.my.id, Auto-Restart)...
+start "POCI Cloudflare Tunnel (Auto-Restart)" cmd /c ""%~f0" --tunnel"
 
 echo.
 echo ========================================================
-echo   SEMUA SISTEM SUDAH BERJALAN DENGAN SUKSES!
+echo   SEMUA SISTEM SUDAH BERJALAN DENGAN AUTO-RESTART!
 echo.
 echo   Tablet Kasir dapat membuka:
 echo   https://kasir.ya-kasir-tehpoci.my.id
 echo.
-echo   CATATAN: 
-echo   JANGAN TUTUP DUA JENDELA HITAM YANG MUNCUL
-echo   SELAMA JAM OPERASIONAL BERJUALAN!
+echo   Untuk mematikan saat libur, klik STOP-SERVER.bat
 echo ========================================================
-pause
+timeout /t 4 >nul
+exit /b
 
+:tunnel_loop
+title POCI Cloudflare Tunnel (Auto-Restart)
+cd /d "%~dp0"
+:t_retry
+if not exist "%~dp0.server-running" goto t_end
+echo [%date% %time%] Menjalankan Cloudflare Tunnel (tehpoci-pos)...
+call cloudflared tunnel --config "%USERPROFILE%\.cloudflared\config.yml" run tehpoci-pos
+if not exist "%~dp0.server-running" goto t_end
+echo [%date% %time%] Tunnel terputus! Restart otomatis dalam 3 detik...
+timeout /t 3 /nobreak >nul
+goto t_retry
+:t_end
+exit /b
