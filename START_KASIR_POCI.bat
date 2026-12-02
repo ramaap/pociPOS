@@ -5,7 +5,7 @@ title ES TEH POCI - SERVER & TUNNEL LAUNCHER
 cd /d "%~dp0"
 
 echo ========================================================
-echo    MENJALANKAN SERVER KASIR & CLOUDFLARE TUNNEL
+echo    MENJALANKAN SERVER KASIR ^& CLOUDFLARE TUNNEL
 echo    (Mode Auto-Restart Aktif)
 echo ========================================================
 echo.
@@ -13,12 +13,12 @@ echo.
 echo running > "%~dp0.server-running"
 
 echo [1/2] Menjalankan Server POS (Port 3000, Auto-Restart)...
-start "TehPoci Server (Auto-Restart)" cmd /c "%~dp0START-SERVER.bat"
+powershell -NoProfile -Command "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', '\"%~dp0START-SERVER.bat\"' -PassThru; Set-Content -Path '%~dp0.server.pid' -Value $p.Id -NoNewline"
 
-timeout /t 3 /nobreak >nul
+timeout /t 2 /nobreak >nul
 
 echo [2/2] Menjalankan Cloudflare Tunnel (kasir.ya-kasir-tehpoci.my.id, Auto-Restart)...
-start "POCI Cloudflare Tunnel (Auto-Restart)" cmd /c ""%~f0" --tunnel"
+powershell -NoProfile -Command "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', '\"%~f0\" --tunnel' -PassThru; Set-Content -Path '%~dp0.tunnel.pid' -Value $p.Id -NoNewline"
 
 echo.
 echo ========================================================
@@ -29,7 +29,7 @@ echo   https://kasir.ya-kasir-tehpoci.my.id
 echo.
 echo   Untuk mematikan saat libur, klik STOP-SERVER.bat
 echo ========================================================
-timeout /t 4 >nul
+timeout /t 3 >nul
 exit /b
 
 :tunnel_loop
