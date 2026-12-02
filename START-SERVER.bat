@@ -16,6 +16,11 @@ if not exist "%~dp0.server-running" (
     goto end
 )
 
+:: Bersihkan proses lama jika port 3000 masih terpakai (cegah EADDRINUSE)
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":3000 " ^| findstr "LISTENING"') do (
+    taskkill /PID %%a /F >nul 2>&1
+)
+
 echo [%date% %time%] Menjalankan Next.js server di port 3000...
 call npx next start -H 0.0.0.0
 
