@@ -179,6 +179,40 @@ export async function POST(req: Request) {
       }
     }
 
+    // 2c. Potong stok Teh Jumbo Sachet dari Pusat (master_stock) untuk pembuatan biang teh awal hari
+    const deductMasterJasmineSachet = Number(body.deduct_master_jasmine_sachet) || 0;
+    const deductMasterVanillaSachet = Number(body.deduct_master_vanilla_sachet) || 0;
+    const masterTeaDeductions = [
+      { label: "Jasmine", qty: deductMasterJasmineSachet, matSearch: "Teh Jasmine Jumbo" },
+      { label: "Vanilla", qty: deductMasterVanillaSachet, matSearch: "Teh Vanilla Jumbo" },
+    ];
+    for (const entry of masterTeaDeductions) {
+      if (entry.qty > 0) {
+        const teaMat = await prisma.rawMaterial.findFirst({
+          where: { name: { contains: entry.matSearch } },
+        });
+        if (teaMat) {
+          const newMasterStock = Math.max(0, Number((teaMat.master_stock - entry.qty).toFixed(2)));
+          await prisma.rawMaterial.update({
+            where: { id: teaMat.id },
+            data: { master_stock: newMasterStock },
+          });
+          await prisma.stockTransferLog.create({
+            data: {
+              raw_material_id: teaMat.id,
+              from_location: "central",
+              to_location: resolvedOutletId,
+              quantity: entry.qty,
+              type: "opening_master_tea_sachet",
+              notes: notes
+                ? `Potong ${entry.qty} sachet ${teaMat.name} dari Pusat (awal hari): ${notes}`
+                : `Potong ${entry.qty} sachet ${teaMat.name} dari Pusat untuk biang teh awal hari`,
+            },
+          });
+        }
+      }
+    }
+
     // 3. Update status kedai: Buka Shift (Open), set cash float, dan rekam waktu opening
     const updatedOutlet = await prisma.outlet.update({
       where: { id: resolvedOutletId },

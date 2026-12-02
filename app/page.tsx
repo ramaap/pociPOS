@@ -672,6 +672,8 @@ export default function PosTerminalPage() {
   const [openingAddedSugarMl, setOpeningAddedSugarMl] = useState<number>(0);
   const [openingBroughtJasmineMl, setOpeningBroughtJasmineMl] = useState<number>(0);
   const [openingBroughtVanillaMl, setOpeningBroughtVanillaMl] = useState<number>(0);
+  const [openingDeductMasterJasmineSachet, setOpeningDeductMasterJasmineSachet] = useState<number>(0);
+  const [openingDeductMasterVanillaSachet, setOpeningDeductMasterVanillaSachet] = useState<number>(0);
   const [openingLoading, setOpeningLoading] = useState<boolean>(false);
   const [openingMessage, setOpeningMessage] = useState<string | null>(null);
 
@@ -682,6 +684,8 @@ export default function PosTerminalPage() {
     setOpeningAddedSugarMl(0);
     setOpeningBroughtJasmineMl(0);
     setOpeningBroughtVanillaMl(0);
+    setOpeningDeductMasterJasmineSachet(0);
+    setOpeningDeductMasterVanillaSachet(0);
 
     const initialStocks: Record<string, number> = {};
     rawMaterials.forEach((rm) => {
@@ -723,6 +727,8 @@ export default function PosTerminalPage() {
           added_sugar_brought_ml: Number(openingAddedSugarMl) || 0,
           added_jasmine_tea_ml: Number(openingBroughtJasmineMl) || 0,
           added_vanilla_tea_ml: Number(openingBroughtVanillaMl) || 0,
+          deduct_master_jasmine_sachet: Number(openingDeductMasterJasmineSachet) || 0,
+          deduct_master_vanilla_sachet: Number(openingDeductMasterVanillaSachet) || 0,
         }),
       });
 
@@ -5608,6 +5614,58 @@ export default function PosTerminalPage() {
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Potong Stok Teh Jumbo Sachet dari Pusat (Awal Hari) */}
+              <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl space-y-2.5">
+                <div>
+                  <span className="text-xs font-extrabold text-indigo-950 block">
+                    📦 Potong Teh Jumbo Sachet dari Pusat (Awal Hari)
+                  </span>
+                  <span className="text-[11px] text-indigo-800 block">
+                    Mengurangi stok Pusat saat membuat biang teh awal hari (1 sachet = 2.000 ml).
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="bg-white border border-indigo-200 rounded-lg p-2.5 space-y-1.5">
+                    <label
+                      htmlFor="opening-master-jasmine-sachet"
+                      className="text-xs font-bold text-slate-700 block"
+                    >
+                      Teh Jasmine Jumbo Pusat (Sachet)
+                    </label>
+                    <input
+                      id="opening-master-jasmine-sachet"
+                      name="openingDeductMasterJasmineSachet"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={openingDeductMasterJasmineSachet}
+                      onChange={(e) => setOpeningDeductMasterJasmineSachet(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      placeholder="0"
+                    />
+                  </div>
+                  <div className="bg-white border border-indigo-200 rounded-lg p-2.5 space-y-1.5">
+                    <label
+                      htmlFor="opening-master-vanilla-sachet"
+                      className="text-xs font-bold text-slate-700 block"
+                    >
+                      Teh Vanilla Jumbo Pusat (Sachet)
+                    </label>
+                    <input
+                      id="opening-master-vanilla-sachet"
+                      name="openingDeductMasterVanillaSachet"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={openingDeductMasterVanillaSachet}
+                      onChange={(e) => setOpeningDeductMasterVanillaSachet(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      placeholder="0"
+                    />
                   </div>
                 </div>
               </div>
