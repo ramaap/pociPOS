@@ -350,10 +350,10 @@ export async function POST(req: Request) {
         }
         const mlPerCup = pLower.includes("reguler") ? 180 : 200;
         const totalItemMl = mlPerCup * item.quantity;
-        if (pLower.includes("vanilla")) {
-          premixVanillaMl += totalItemMl;
-        } else {
+        if (pLower.includes("jasmine")) {
           premixJasmineMl += totalItemMl;
+        } else {
+          premixVanillaMl += totalItemMl;
         }
       }
 
