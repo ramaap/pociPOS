@@ -253,6 +253,16 @@ export default function PosTerminalPage() {
   });
 
   const [isSimulationMode, setIsSimulationMode] = useState<boolean>(false);
+  const [showSimulationButton, setShowSimulationButton] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("simulasi") === "1") {
+        setShowSimulationButton(true);
+      }
+    }
+  }, []);
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Cash">("QRIS");
   const [cashReceivedInput, setCashReceivedInput] = useState<string>("");
@@ -2979,25 +2989,27 @@ export default function PosTerminalPage() {
               <span>Buka Shift</span>
             </button>
 
-            {/* Tombol Mode Simulasi (Tes Keranjang & Promo tanpa buka kedai/simpan DB) */}
-            <button
-              type="button"
-              onClick={() => {
-                setIsSimulationMode((prev) => {
-                  const next = !prev;
-                  if (!next) setCart([]);
-                  return next;
-                });
-              }}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer ${
-                isSimulationMode
-                  ? "bg-purple-500 hover:bg-purple-400 text-white ring-2 ring-purple-300"
-                  : "bg-slate-800 hover:bg-slate-700 text-purple-200 border border-purple-500/40"
-              }`}
-              title="Aktifkan Mode Simulasi untuk tes keranjang & promo tanpa buka shift atau simpan ke database"
-            >
-              <span>{isSimulationMode ? "Simulasi: ON" : "Simulasi"}</span>
-            </button>
+            {/* Tombol Mode Simulasi (Hanya tampil jika URL ?simulasi=1) */}
+            {showSimulationButton && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSimulationMode((prev) => {
+                    const next = !prev;
+                    if (!next) setCart([]);
+                    return next;
+                  });
+                }}
+                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer ${
+                  isSimulationMode
+                    ? "bg-purple-500 hover:bg-purple-400 text-white ring-2 ring-purple-300"
+                    : "bg-slate-800 hover:bg-slate-700 text-purple-200 border border-purple-500/40"
+                }`}
+                title="Aktifkan Mode Simulasi untuk tes keranjang & promo tanpa buka shift atau simpan ke database"
+              >
+                <span>{isSimulationMode ? "Simulasi: ON" : "Simulasi"}</span>
+              </button>
+            )}
 
             {/* Tombol Pengeluaran Beban */}
             <button
