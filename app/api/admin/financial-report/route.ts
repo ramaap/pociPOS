@@ -685,22 +685,25 @@ export async function GET(req: Request) {
     const dailyTarget = activeOutletsCount * 250000;
     const dailyFixedCostRate = Math.round(totalMonthlyFixedCost / 30);
 
+    const toWibDateStr = (dt: Date | string) =>
+      new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date(dt));
+
     for (let i = timelineDays - 1; i >= 0; i--) {
       const d = new Date(now);
       d.setDate(d.getDate() - i);
-      const dayStr = d.toISOString().split("T")[0];
+      const dayStr = toWibDateStr(d);
       if (dayStr < LAUNCH_START_STR) continue;
-      const displayLabel = d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+      const displayLabel = d.toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" });
 
       // Hitung transaksi penjualan (inflow) di hari tersebut
       const dayTxs = transactions.filter((tx) => {
-        const txDate = new Date(tx.created_at).toISOString().split("T")[0];
+        const txDate = toWibDateStr(tx.created_at);
         return txDate === dayStr;
       });
 
       // Hitung pengeluaran operasional variabel di hari tersebut (>= 1 Des)
       const dayExps = operationalExpensesList.filter((e) => {
-        const expDate = new Date(e.date).toISOString().split("T")[0];
+        const expDate = toWibDateStr(e.date);
         return expDate === dayStr;
       });
 
