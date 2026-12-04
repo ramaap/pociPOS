@@ -4580,6 +4580,16 @@ export default function AdminDashboardPage() {
                             </span>
                           </div>
                         )}
+                        {(financeData?.promoSummary?.totalPromoCost || 0) > 0 && (
+                          <div className="flex items-center justify-between text-[11px] text-purple-800 bg-purple-50/80 px-2.5 py-1 rounded-lg border border-purple-200">
+                            <span className="font-sans flex items-center gap-1.5 font-bold">
+                              <span>🏷️ Total Biaya Diskon Promo ({financeData?.promoSummary?.totalPromoItems || 0} Cup):</span>
+                            </span>
+                            <span className="font-bold font-mono">
+                              {formatRupiah(financeData?.promoSummary?.totalPromoCost || 0)}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Laba Kotor */}
@@ -4593,6 +4603,58 @@ export default function AdminDashboardPage() {
                         <span className="font-black text-base">
                           {formatRupiah(financeData?.summary?.grossProfit || 0)}
                         </span>
+                      </div>
+
+                      {/* Log Promo Laku (mengikuti filter Hari / Week / Month) */}
+                      <div className="p-3 rounded-xl bg-purple-50/40 border border-purple-200 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold font-sans text-purple-900 text-xs">
+                            🏷️ Log Promo Laku ({financeData?.promoSummary?.totalPromoItems || 0} Cup)
+                          </span>
+                          <span className="font-black font-mono text-xs text-purple-800">
+                            Total Biaya Promo: {formatRupiah(financeData?.promoSummary?.totalPromoCost || 0)}
+                          </span>
+                        </div>
+                        {financeData?.promoSummary?.log?.length > 0 ? (
+                          <div className="max-h-56 overflow-y-auto rounded-lg border border-purple-100 bg-white">
+                            <table className="w-full text-[11px] text-left">
+                              <thead className="bg-purple-50 text-purple-900 font-bold sticky top-0">
+                                <tr>
+                                  <th className="px-2.5 py-1.5">Waktu</th>
+                                  <th className="px-2.5 py-1.5">Kedai</th>
+                                  <th className="px-2.5 py-1.5">Produk</th>
+                                  <th className="px-2.5 py-1.5">Jenis</th>
+                                  <th className="px-2.5 py-1.5 text-right">Qty</th>
+                                  <th className="px-2.5 py-1.5 text-right">Harga</th>
+                                  <th className="px-2.5 py-1.5 text-right">Biaya Promo</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {financeData.promoSummary.log.map((p: any) => (
+                                  <tr key={p.id} className="hover:bg-purple-50/30">
+                                    <td className="px-2.5 py-1.5 font-mono text-slate-500">
+                                      {new Date(p.createdAt).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+                                    </td>
+                                    <td className="px-2.5 py-1.5 font-sans text-slate-700">{p.outletName}</td>
+                                    <td className="px-2.5 py-1.5 font-sans font-semibold text-slate-800">{p.productName}</td>
+                                    <td className="px-2.5 py-1.5">
+                                      <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold text-[10px]">{p.promoType}</span>
+                                    </td>
+                                    <td className="px-2.5 py-1.5 text-right font-mono">{p.quantity}</td>
+                                    <td className="px-2.5 py-1.5 text-right font-mono text-slate-600">
+                                      {formatRupiah(p.normalPrice)} → {formatRupiah(p.promoPrice)}
+                                    </td>
+                                    <td className="px-2.5 py-1.5 text-right font-mono font-bold text-purple-700">
+                                      {formatRupiah(p.promoCost)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 font-sans">Belum ada promo laku pada periode ini.</p>
+                        )}
                       </div>
 
                       {/* Beban Operasional Variabel (Harian) */}

@@ -764,7 +764,50 @@ export async function GET(req: Request) {
       aiInsightText += `Penerimaan kas tunai (${100 - qrisRatio}%) cukup tinggi. Pastikan rekonsiliasi setor kas harian di akhir shift selalu sesuai dengan audit closing.`;
     }
 
+    const promoLog: Array<{
+      id: string;
+      transactionId: string;
+      createdAt: string;
+      outletName: string;
+      productName: string;
+      quantity: number;
+      normalPrice: number;
+      promoPrice: number;
+      promoCost: number;
+      promoType: string;
+      paymentMethod: string;
+    }> = [];
+    let totalPromoCost = 0;
+    let totalPromoItems = 0;
+    for (const tx of transactions) {
+      for (const item of tx.items) {
+        if (item.unit_price < item.product.price) {
+          const promoCost = (item.product.price - item.unit_price) * item.quantity;
+          totalPromoCost += promoCost;
+          totalPromoItems += item.quantity;
+          promoLog.push({
+            id: item.id,
+            transactionId: tx.offline_id || tx.id,
+            createdAt: tx.created_at.toISOString(),
+            outletName: tx.outlet?.name || "-",
+            productName: item.product.name,
+            quantity: item.quantity,
+            normalPrice: item.product.price,
+            promoPrice: item.unit_price,
+            promoCost,
+            promoType: item.unit_price === 0 ? "Gratis / Voucher" : "Tebus Murah",
+            paymentMethod: tx.payment_method,
+          });
+        }
+      }
+    }
+
     return NextResponse.json({
+      promoSummary: {
+        totalPromoCost,
+        totalPromoItems,
+        log: promoLog,
+      },
       summary: {
         totalRevenue,
         totalTransactions: transactions.length,
