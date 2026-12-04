@@ -2064,50 +2064,59 @@ export default function PosTerminalPage() {
       outletName: currentOutlet?.name || "Es Teh Poci",
       outletCode: currentOutlet?.code || "OUT-01",
       outletAddress: currentOutlet?.address || "Booth Minimarket",
-      items: expandedCart.flatMap((i) => {
-        const sugarLabel =
-          i.product.name.includes("Topping")
-            ? ""
-            : i.sugarLevel === "tawar"
-            ? " (Tawar)"
-            : i.sugarLevel === "less"
-            ? " (Less Sugar)"
+      items: (() => {
+        let tebusApplied = false;
+        return expandedCart.flatMap((i) => {
+          const sugarLabel =
+            i.product.name.includes("Topping")
+              ? ""
+              : i.sugarLevel === "tawar"
+              ? " (Tawar)"
+              : i.sugarLevel === "less"
+              ? " (Less Sugar)"
+              : "";
+          const isTebusTarget =
+            !tebusApplied &&
+            !i.isPromoFree &&
+            isFruitTebusActive &&
+            hasFruitTeaInCart &&
+            isEsTehJumbo(i.product);
+          if (isTebusTarget) tebusApplied = true;
+          if (isTebusTarget && i.quantity > 1) {
+            return [
+              {
+                name: `${formatProductName(i.product.name)}${sugarLabel} [TEBUS MURAH]`,
+                quantity: 1,
+                price: 4000,
+                subtotal: 4000,
+                notes: i.notes?.trim() || undefined,
+              },
+              {
+                name: `${formatProductName(i.product.name)}${sugarLabel}`,
+                quantity: i.quantity - 1,
+                price: i.product.price,
+                subtotal: (i.quantity - 1) * i.product.price,
+                notes: i.notes?.trim() || undefined,
+              },
+            ];
+          }
+          const promoLabel = i.isPromoVoucher
+            ? " [VOUCHER STRUK]"
+            : i.isPromoFree
+            ? " [PROMO GRATIS]"
+            : isTebusTarget
+            ? " [TEBUS MURAH]"
             : "";
-        const isTebusTarget = !!(tebusDiscountTargetId && (i as { id?: string }).id === tebusDiscountTargetId && isEsTehJumbo(i.product));
-        if (isTebusTarget && i.quantity > 1) {
-          return [
-            {
-              name: `${formatProductName(i.product.name)}${sugarLabel} [TEBUS MURAH]`,
-              quantity: 1,
-              price: 4000,
-              subtotal: 4000,
-              notes: i.notes?.trim() || undefined,
-            },
-            {
-              name: `${formatProductName(i.product.name)}${sugarLabel}`,
-              quantity: i.quantity - 1,
-              price: i.product.price,
-              subtotal: (i.quantity - 1) * i.product.price,
-              notes: i.notes?.trim() || undefined,
-            },
-          ];
-        }
-        const promoLabel = i.isPromoVoucher
-          ? " [VOUCHER STRUK]"
-          : i.isPromoFree
-          ? " [PROMO GRATIS]"
-          : isTebusTarget
-          ? " [TEBUS MURAH]"
-          : "";
-        const effectivePrice = getEffectiveItemPrice(i as { id?: string; product: Product; isPromoFree?: boolean });
-        return [{
-          name: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
-          quantity: i.quantity,
-          price: effectivePrice,
-          subtotal: i.quantity * effectivePrice,
-          notes: i.notes?.trim() || undefined,
-        }];
-      }),
+          const effectivePrice = i.isPromoFree ? 0 : isTebusTarget ? 4000 : i.product.price;
+          return [{
+            name: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
+            quantity: i.quantity,
+            price: effectivePrice,
+            subtotal: i.quantity * effectivePrice,
+            notes: i.notes?.trim() || undefined,
+          }];
+        });
+      })(),
       totalAmount,
       paymentMethod,
       cashReceived: receivedNum,
@@ -2122,43 +2131,52 @@ export default function PosTerminalPage() {
         .filter((i) => !i.isPromoFree && !i.isPromoVoucher && (i.product?.price || 0) > 0)
         .reduce((acc, curr) => acc + curr.quantity, 0);
 
-      const payloadItems = expandedCart.flatMap((i) => {
-        const isTebusTarget = !!(tebusDiscountTargetId && (i as { id?: string }).id === tebusDiscountTargetId && isEsTehJumbo(i.product));
-        if (isTebusTarget && i.quantity > 1) {
-          return [
-            {
-              productId: i.product.id,
-              quantity: 1,
-              sugarLevel: i.sugarLevel || "normal",
-              notes: i.notes?.trim() || undefined,
-              unitPrice: 4000,
-              isPromoFree: false,
-              isPromoVoucher: false,
-              voucherCode: i.voucherCode,
-            },
-            {
-              productId: i.product.id,
-              quantity: i.quantity - 1,
-              sugarLevel: i.sugarLevel || "normal",
-              notes: i.notes?.trim() || undefined,
-              unitPrice: i.product.price,
-              isPromoFree: false,
-              isPromoVoucher: false,
-              voucherCode: i.voucherCode,
-            },
-          ];
-        }
-        return [{
-          productId: i.product.id,
-          quantity: i.quantity,
-          sugarLevel: i.sugarLevel || "normal",
-          notes: i.notes?.trim() || undefined,
-          unitPrice: getEffectiveItemPrice(i as { id?: string; product: Product; isPromoFree?: boolean }),
-          isPromoFree: !!i.isPromoFree,
-          isPromoVoucher: !!i.isPromoVoucher,
-          voucherCode: i.voucherCode,
-        }];
-      });
+      const payloadItems = (() => {
+        let tebusApplied = false;
+        return expandedCart.flatMap((i) => {
+          const isTebusTarget =
+            !tebusApplied &&
+            !i.isPromoFree &&
+            isFruitTebusActive &&
+            hasFruitTeaInCart &&
+            isEsTehJumbo(i.product);
+          if (isTebusTarget) tebusApplied = true;
+          if (isTebusTarget && i.quantity > 1) {
+            return [
+              {
+                productId: i.product.id,
+                quantity: 1,
+                sugarLevel: i.sugarLevel || "normal",
+                notes: i.notes?.trim() || undefined,
+                unitPrice: 4000,
+                isPromoFree: false,
+                isPromoVoucher: false,
+                voucherCode: i.voucherCode,
+              },
+              {
+                productId: i.product.id,
+                quantity: i.quantity - 1,
+                sugarLevel: i.sugarLevel || "normal",
+                notes: i.notes?.trim() || undefined,
+                unitPrice: i.product.price,
+                isPromoFree: false,
+                isPromoVoucher: false,
+                voucherCode: i.voucherCode,
+              },
+            ];
+          }
+          return [{
+            productId: i.product.id,
+            quantity: i.quantity,
+            sugarLevel: i.sugarLevel || "normal",
+            notes: i.notes?.trim() || undefined,
+            unitPrice: i.isPromoFree ? 0 : isTebusTarget ? 4000 : i.product.price,
+            isPromoFree: !!i.isPromoFree,
+            isPromoVoucher: !!i.isPromoVoucher,
+            voucherCode: i.voucherCode,
+          }];
+        });
+      })();
 
       const issuedVouchers = cart
         .filter((i) => i.isPromoVoucher && i.voucherCode)
@@ -2172,62 +2190,71 @@ export default function PosTerminalPage() {
       // WRITE-AHEAD PERSISTENCE:
       // Simpan langsung ke antrean offline sebelum network call untuk menjamin zero data loss
       const txOfflineId = `tx_${selectedOutletId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const offlineItems = expandedCart.flatMap((i) => {
-        const sugarLabel =
-          i.product.name.includes("Topping")
-            ? ""
-            : i.sugarLevel === "tawar"
-            ? " (Tawar)"
-            : i.sugarLevel === "less"
-            ? " (Less Sugar)"
+      const offlineItems = (() => {
+        let tebusApplied = false;
+        return expandedCart.flatMap((i) => {
+          const sugarLabel =
+            i.product.name.includes("Topping")
+              ? ""
+              : i.sugarLevel === "tawar"
+              ? " (Tawar)"
+              : i.sugarLevel === "less"
+              ? " (Less Sugar)"
+              : "";
+          const isTebusTarget =
+            !tebusApplied &&
+            !i.isPromoFree &&
+            isFruitTebusActive &&
+            hasFruitTeaInCart &&
+            isEsTehJumbo(i.product);
+          if (isTebusTarget) tebusApplied = true;
+          if (isTebusTarget && i.quantity > 1) {
+            return [
+              {
+                productId: i.product.id,
+                productName: `${formatProductName(i.product.name)}${sugarLabel} [TEBUS MURAH]`,
+                quantity: 1,
+                price: 4000,
+                sugarLevel: i.sugarLevel || "normal",
+                isPromoFree: false,
+                isPromoVoucher: false,
+                voucherCode: i.voucherCode,
+                notes: i.notes?.trim() || undefined,
+              },
+              {
+                productId: i.product.id,
+                productName: `${formatProductName(i.product.name)}${sugarLabel}`,
+                quantity: i.quantity - 1,
+                price: i.product.price,
+                sugarLevel: i.sugarLevel || "normal",
+                isPromoFree: false,
+                isPromoVoucher: false,
+                voucherCode: i.voucherCode,
+                notes: i.notes?.trim() || undefined,
+              },
+            ];
+          }
+          const promoLabel = i.isPromoVoucher
+            ? " [VOUCHER STRUK]"
+            : i.isPromoFree
+            ? " [PROMO GRATIS]"
+            : isTebusTarget
+            ? " [TEBUS MURAH]"
             : "";
-        const isTebusTarget = !!(tebusDiscountTargetId && (i as { id?: string }).id === tebusDiscountTargetId && isEsTehJumbo(i.product));
-        if (isTebusTarget && i.quantity > 1) {
-          return [
-            {
-              productId: i.product.id,
-              productName: `${formatProductName(i.product.name)}${sugarLabel} [TEBUS MURAH]`,
-              quantity: 1,
-              price: 4000,
-              sugarLevel: i.sugarLevel || "normal",
-              isPromoFree: false,
-              isPromoVoucher: false,
-              voucherCode: i.voucherCode,
-              notes: i.notes?.trim() || undefined,
-            },
-            {
-              productId: i.product.id,
-              productName: `${formatProductName(i.product.name)}${sugarLabel}`,
-              quantity: i.quantity - 1,
-              price: i.product.price,
-              sugarLevel: i.sugarLevel || "normal",
-              isPromoFree: false,
-              isPromoVoucher: false,
-              voucherCode: i.voucherCode,
-              notes: i.notes?.trim() || undefined,
-            },
-          ];
-        }
-        const promoLabel = i.isPromoVoucher
-          ? " [VOUCHER STRUK]"
-          : i.isPromoFree
-          ? " [PROMO GRATIS]"
-          : isTebusTarget
-          ? " [TEBUS MURAH]"
-          : "";
-        const effectivePrice = getEffectiveItemPrice(i as { id?: string; product: Product; isPromoFree?: boolean });
-        return [{
-          productId: i.product.id,
-          productName: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
-          quantity: i.quantity,
-          price: effectivePrice,
-          sugarLevel: i.sugarLevel || "normal",
-          isPromoFree: !!i.isPromoFree,
-          isPromoVoucher: !!i.isPromoVoucher,
-          voucherCode: i.voucherCode,
-          notes: i.notes?.trim() || undefined,
-        }];
-      });
+          const effectivePrice = i.isPromoFree ? 0 : isTebusTarget ? 4000 : i.product.price;
+          return [{
+            productId: i.product.id,
+            productName: `${formatProductName(i.product.name)}${sugarLabel}${promoLabel}`,
+            quantity: i.quantity,
+            price: effectivePrice,
+            sugarLevel: i.sugarLevel || "normal",
+            isPromoFree: !!i.isPromoFree,
+            isPromoVoucher: !!i.isPromoVoucher,
+            voucherCode: i.voucherCode,
+            notes: i.notes?.trim() || undefined,
+          }];
+        });
+      })();
 
       saveOfflineTransaction({
         offlineId: txOfflineId,
