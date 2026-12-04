@@ -517,6 +517,10 @@ export async function GET(req: Request) {
         .filter((i) => (i.unit_price || 0) > 0)
         .reduce((s, i) => s + i.quantity, 0);
 
+      const promoDiscountCount = tx.items
+        .filter((i) => (i.unit_price || 0) > 0 && (i.unit_price || 0) < (i.product?.price || 0))
+        .reduce((s, i) => s + i.quantity, 0);
+
       return {
         id: tx.id,
         orderCode: tx.offline_id || `#TX-${tx.id.slice(-6).toUpperCase()}`,
@@ -530,8 +534,18 @@ export async function GET(req: Request) {
         paidItemCount,
         freeItemCount,
         hasPromoFree: freeItemCount > 0,
+        promoDiscountCount,
+        hasPromoDiscount: promoDiscountCount > 0,
         itemsSummary: tx.items
-          .map((i) => `${i.quantity}x ${i.product?.name || "Item"}${i.unit_price === 0 ? " [GRATIS]" : ""}`)
+          .map((i) => {
+            const tag =
+              i.unit_price === 0
+                ? " [GRATIS]"
+                : (i.unit_price || 0) < (i.product?.price || 0)
+                ? " [TEBUS MURAH]"
+                : "";
+            return `${i.quantity}x ${i.product?.name || "Item"}${tag}`;
+          })
           .join(", "),
       };
     });

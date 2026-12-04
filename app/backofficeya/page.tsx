@@ -6097,6 +6097,11 @@ export default function AdminDashboardPage() {
                                             🎁 Promo ({t.freeItemCount} cup)
                                           </span>
                                         )}
+                                        {t.hasPromoDiscount && (
+                                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300 shrink-0">
+                                            🏷️ Tebus Murah / Promo ({t.promoDiscountCount} cup)
+                                          </span>
+                                        )}
                                       </div>
                                     </td>
                                     <td className="py-2.5 px-3">
