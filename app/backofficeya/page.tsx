@@ -9681,7 +9681,11 @@ export default function AdminDashboardPage() {
                             onClick={() => handleTriggerRestore(item.filename)}
                             disabled={backupLoading}
                             className="px-2.5 py-1 bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-800 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-xs transition disabled:opacity-50"
-                          <a
+                          >
+                            Restore
+                          </button>
+                          >
+                            Restore
                             href={`/api/admin/backup?download=${encodeURIComponent(item.filename)}`}
                             download
                             className="px-2.5 py-1 bg-white border border-slate-300 hover:border-blue-500 text-blue-600 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-xs transition"

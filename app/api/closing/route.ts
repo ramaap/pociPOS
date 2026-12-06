@@ -181,19 +181,7 @@ export async function POST(req: Request) {
       },
     });
 
-    // 6. Sinkronkan Stok Fisik Aktual ke BoothStock Kedai
-    if (cupRegStock) {
-      await prisma.boothStock.update({
-        where: { id: cupRegStock.id },
-        data: { current_stock: Math.round(actual_cup_reg) },
-      });
-    }
-    if (cupJumboStock) {
-      await prisma.boothStock.update({
-        where: { id: cupJumboStock.id },
-        data: { current_stock: Math.round(actual_cup_jumbo) },
-      });
-    }
+    // 6. Sinkronkan Stok Fisik Aktual ke BoothStock Kedai (Cup Reguler & Jumbo tidak diubah saat closing agar pelaporan blind count tidak menambah stok kedai)
     if (liquidStock) {
       await prisma.boothStock.update({
         where: { id: liquidStock.id },
