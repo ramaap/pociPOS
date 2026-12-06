@@ -80,6 +80,7 @@ export async function POST(req: Request) {
       amount,
       direction,
       mode = "add", // "add" | "restock" | "return" | "central_in" | "central_set" | "set" | "zero_all" | "bulk_set" | "central_cash_topup" | "central_cash_set" | "cash_transfer"
+      skipMasterSync = false,
       updates, // for bulk_set: [{ rawMaterialId, targetStock, currentStock }]
       notes,
       pin,
@@ -178,7 +179,7 @@ export async function POST(req: Request) {
             },
           });
 
-          if (delta !== 0) {
+          if (delta !== 0 && !skipMasterSync) {
             const matRecord =
               oldStockRecord?.raw_material ||
               (await prisma.rawMaterial.findUnique({ where: { id: item.rawMaterialId } }));
@@ -597,7 +598,7 @@ export async function POST(req: Request) {
       let premixNote = "";
       const isPremix = Boolean(getPremixSachetName(rawMat.name));
 
-      if (delta !== 0) {
+      if (delta !== 0 && !skipMasterSync) {
         if (isPremix) {
           if (outlet.shift_status === "closed") {
             premixNote = await mutateMasterSachetForPremix(rawMat.name, delta, outletId, notes);

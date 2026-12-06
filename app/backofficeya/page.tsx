@@ -823,6 +823,7 @@ export default function AdminDashboardPage() {
   const [singleStockOutlet, setSingleStockOutlet] = useState<{ id: string; name: string } | null>(null);
   const [singleStockMaterial, setSingleStockMaterial] = useState<{ id: string; name: string; unit: string; currentStock: number } | null>(null);
   const [singleStockMode, setSingleStockMode] = useState<"set" | "add" | "return">("set");
+  const [singleStockSkipMaster, setSingleStockSkipMaster] = useState<boolean>(false);
   const [singleStockValue, setSingleStockValue] = useState<string>("0");
   const [singleStockMessage, setSingleStockMessage] = useState<string | null>(null);
   const [singleStockLoading, setSingleStockLoading] = useState<boolean>(false);
@@ -2715,6 +2716,7 @@ export default function AdminDashboardPage() {
       currentStock: stock.current_stock,
     });
     setSingleStockMode("set");
+    setSingleStockSkipMaster(false);
     setSingleStockValue(String(stock.current_stock));
     setSingleStockMessage(null);
     setIsSingleStockOpen(true);
@@ -2743,6 +2745,7 @@ export default function AdminDashboardPage() {
           quantity: val,
           addedQuantity: val,
           mode: singleStockMode,
+          skipMasterSync: singleStockMode === "set" ? singleStockSkipMaster : false,
           pin: sessionStorage.getItem("poci_admin_pin") || pin,
         }),
       });
@@ -9678,12 +9681,6 @@ export default function AdminDashboardPage() {
                             onClick={() => handleTriggerRestore(item.filename)}
                             disabled={backupLoading}
                             className="px-2.5 py-1 bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-800 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-xs transition disabled:opacity-50"
-                            title="Pulihkan database dari file backup ini"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Restore</span>
-                          </button>
-
                           <a
                             href={`/api/admin/backup?download=${encodeURIComponent(item.filename)}`}
                             download
@@ -10557,7 +10554,7 @@ export default function AdminDashboardPage() {
                 if (singleStockMode === "set") {
                   nextKedai = inputVal;
                   deltaKedai = inputVal - currentKedai;
-                  nextPusat = currentPusat - deltaKedai; // jika kedai berkurang (-140), pusat bertambah (+140)
+                  nextPusat = singleStockSkipMaster ? currentPusat : currentPusat - deltaKedai;
                 } else if (singleStockMode === "add") {
                   nextKedai = currentKedai + inputVal;
                   deltaKedai = inputVal;
@@ -10580,7 +10577,7 @@ export default function AdminDashboardPage() {
                 const currentSachetPusat = sachetMat?.master_stock || 0;
                 const targetOutletObj = data?.outlets.find((o) => o.id === singleStockOutlet.id);
                 const isShiftClosed = targetOutletObj?.shift_status === "closed";
-                const sachetDelta = isPremix && isShiftClosed ? Number((deltaKedai / 2000).toFixed(2)) : 0;
+                const sachetDelta = isPremix && isShiftClosed && !(singleStockMode === "set" && singleStockSkipMaster) ? Number((deltaKedai / 2000).toFixed(2)) : 0;
                 const nextSachetPusat = Math.max(0, Number((currentSachetPusat - sachetDelta).toFixed(2)));
 
                 const fmtVal = (num: number) => {
@@ -10665,6 +10662,19 @@ export default function AdminDashboardPage() {
               })()}
 
               <div>
+                {singleStockMode === "set" && (
+                  <label className="flex items-center gap-2 mb-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer hover:bg-slate-100 transition">
+                    <input
+                      type="checkbox"
+                      checked={singleStockSkipMaster}
+                      onChange={(e) => setSingleStockSkipMaster(e.target.checked)}
+                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                    />
+                    <span className="text-xs font-bold text-slate-700">
+                      Koreksi Lokal Kedai saja (Jangan ubah / kembalikan ke Master Stock Pusat)
+                    </span>
+                  </label>
+                )}
                 <label className="text-xs font-bold text-slate-700 block mb-1">
                   {singleStockMode === "set"
                     ? "Ketik Jumlah Total Stok Fisik Riil di Kedai:"
@@ -10742,6 +10752,7 @@ export default function AdminDashboardPage() {
                     const unitStr = singleStockMaterial.unit;
 
                     if (singleStockMode === "set") {
+                      if (singleStockSkipMaster) return "Simpan (Koreksi Lokal Kedai Saja)";
                       if (delta < 0) return `Simpan (Kembalikan +${Math.abs(delta)} ${unitStr} ke Pusat)`;
                       if (delta > 0) return `Simpan (Potong -${delta} ${unitStr} dari Pusat)`;
                       return "Simpan (Stok Tetap)";
