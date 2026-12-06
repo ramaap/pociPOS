@@ -181,39 +181,7 @@ export async function POST(req: Request) {
       },
     });
 
-    // 6. Sinkronkan Stok Fisik Aktual ke BoothStock Kedai (Cup Reguler & Jumbo tidak diubah saat closing agar pelaporan blind count tidak menambah stok kedai)
-    if (liquidStock) {
-      await prisma.boothStock.update({
-        where: { id: liquidStock.id },
-        data: { current_stock: resolvedLiquidMl },
-      });
-    }
-    if (sugarStock) {
-      await prisma.boothStock.update({
-        where: { id: sugarStock.id },
-        data: { current_stock: sugarMl },
-      });
-    }
-    if (typeof actual_jasmine_sachet === "number") {
-      const jasmineMat = await prisma.rawMaterial.findFirst({ where: { name: { contains: "Teh Jasmine Jumbo" } } });
-      if (jasmineMat) {
-        await prisma.boothStock.upsert({
-          where: { outlet_id_raw_material_id: { outlet_id, raw_material_id: jasmineMat.id } },
-          update: { current_stock: actual_jasmine_sachet },
-          create: { outlet_id, raw_material_id: jasmineMat.id, current_stock: actual_jasmine_sachet },
-        });
-      }
-    }
-    if (typeof actual_vanilla_sachet === "number") {
-      const vanillaMat = await prisma.rawMaterial.findFirst({ where: { name: { contains: "Teh Vanilla Jumbo" } } });
-      if (vanillaMat) {
-        await prisma.boothStock.upsert({
-          where: { outlet_id_raw_material_id: { outlet_id, raw_material_id: vanillaMat.id } },
-          update: { current_stock: actual_vanilla_sachet },
-          create: { outlet_id, raw_material_id: vanillaMat.id, current_stock: actual_vanilla_sachet },
-        });
-      }
-    }
+    // 6. Blind count hanya dicatat ke log rekonsiliasi/audit, tidak menimpa stok bahan baku kedai (Cup, Gula Cair, Sachet Teh)
 
     // Kosongkan sisa Larutan Premix Jasmine & Vanilla di akhir shift (dibuang untuk batch baru besok)
     const premixMats = await prisma.rawMaterial.findMany({
