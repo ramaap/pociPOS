@@ -101,9 +101,11 @@ export async function POST(req: Request) {
         outlet_id,
         date: { gte: shiftStartTime },
       },
-      select: { amount: true },
+      select: { amount: true, category: true },
     });
-    const totalExpenses = expenses.reduce((acc, curr) => acc + (curr.amount || 0), 0);
+    const totalExpenses = expenses
+      .filter((curr) => !curr.category?.startsWith("[BANK]"))
+      .reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
     const initialCash = targetOutlet?.initial_cash || 0;
     const systemExpectedCash = initialCash + totalCashSales - totalExpenses;

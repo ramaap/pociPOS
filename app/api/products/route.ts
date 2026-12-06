@@ -136,9 +136,12 @@ export async function GET(req: Request) {
         },
         select: {
           amount: true,
+          category: true,
         },
       });
-      todayExpenseTotal = todayExpenses.reduce((acc, curr) => acc + (curr.amount || 0), 0);
+      todayExpenseTotal = todayExpenses
+        .filter((curr) => !curr.category?.startsWith("[BANK]"))
+        .reduce((acc, curr) => acc + (curr.amount || 0), 0);
     }
 
     const initialCash = selectedOutletObj?.initial_cash || 0;
