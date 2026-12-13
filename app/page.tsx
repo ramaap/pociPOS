@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useTransition, useMemo, useRef } from "react";
+import React, { useState, useEffect, useTransition, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
 import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
+import { ProductGrid } from "@/app/components/pos/ProductGrid";
+import type { ProductAvailability } from "@/app/components/pos/types";
 import {
   ShoppingBag,
   Plus,
@@ -1257,7 +1259,7 @@ export default function PosTerminalPage() {
   }, [cart]);
 
   // Validasi Stok Ketat Sesuai Kedai
-  const checkCanAddProduct = (
+  const checkCanAddProduct = useCallback((
     product: Product,
     delta: number = 1,
     sugarLevel: "normal" | "less" | "tawar" = "normal"
@@ -1349,7 +1351,15 @@ export default function PosTerminalPage() {
       }
     }
     return { canAdd: true };
-  };
+  }, [isSimulationMode, outlets, selectedOutletId, rawMaterials, cart, cartMaterialUsage]);
+
+  const productAvailabilityMap = useMemo(() => {
+    const map = new Map<string, ProductAvailability>();
+    for (const p of products) {
+      map.set(p.id, checkCanAddProduct(p, 1));
+    }
+    return map;
+  }, [products, rawMaterials, cart, outlets, selectedOutletId, isSimulationMode, checkCanAddProduct]);
 
   // Cek apakah produk merupakan teh varian rasa (buah/milky) - bukan Jasmine & Topping
   const isFlavoredTea = (p: Product) => {
@@ -1416,7 +1426,7 @@ export default function PosTerminalPage() {
     return item.product.price * item.quantity;
   };
 
-  const addToCart = (product: Product, sugarLevel: "normal" | "less" | "tawar" = "normal") => {
+  const addToCart = useCallback((product: Product, sugarLevel: "normal" | "less" | "tawar" = "normal") => {
     if (!isSimulationMode) {
       const check = checkCanAddProduct(product, 1, sugarLevel);
       if (!check.canAdd) {
@@ -1496,7 +1506,7 @@ export default function PosTerminalPage() {
       };
       return [...prev, newItem];
     });
-  };
+  }, [isSimulationMode, checkCanAddProduct]);
 
   const updateSugarBreakdown = (
     cartId: string,
@@ -3799,238 +3809,18 @@ export default function PosTerminalPage() {
             </div>
           )}
 
-          {/* Search & Category Pills */}
-          <div className="space-y-3">
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  placeholder="Cari varian es teh..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-9 py-2 bg-white rounded-xl border border-slate-200 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
-                />
-                {searchQuery.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                    title="Hapus teks pencarian"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2 text-xs">
-              <button
-                onClick={() => setActiveCategory("all")}
-                className={`px-3 py-1.5 rounded-xl font-bold transition ${
-                  activeCategory === "all"
-                    ? "bg-emerald-800 text-white shadow-sm"
-                    : "bg-white text-slate-600 hover:bg-slate-50 border border-slate-200"
-                }`}
-              >
-                Semua Menu ({groupedFlavors.length})
-              </button>
-              <button
-                onClick={() => setActiveCategory("original")}
-                className={`px-3 py-1.5 rounded-xl font-bold transition ${
-                  activeCategory === "original"
-                    ? "bg-emerald-800 text-white shadow-sm"
-                    : "bg-white text-slate-600 hover:bg-slate-50 border border-slate-200"
-                }`}
-              >
-                🍃 Original &amp; Aroma ({groupedFlavors.filter((f) => f.meta.category === "original").length})
-              </button>
-              <button
-                onClick={() => setActiveCategory("fruity")}
-                className={`px-3 py-1.5 rounded-xl font-bold transition ${
-                  activeCategory === "fruity"
-                    ? "bg-emerald-800 text-white shadow-sm"
-                    : "bg-white text-slate-600 hover:bg-slate-50 border border-slate-200"
-                }`}
-              >
-                🍓 Fruit Series ({groupedFlavors.filter((f) => f.meta.category === "fruity").length})
-              </button>
-              <button
-                onClick={() => setActiveCategory("milky")}
-                className={`px-3 py-1.5 rounded-xl font-bold transition ${
-                  activeCategory === "milky"
-                    ? "bg-emerald-800 text-white shadow-sm"
-                    : "bg-white text-slate-600 hover:bg-slate-50 border border-slate-200"
-                }`}
-              >
-                🧋 Milky &amp; Choco ({groupedFlavors.filter((f) => f.meta.category === "milky").length})
-              </button>
-            </div>
-          </div>
-
-                    {/* Grid Menu Produk Besar & Menarik dengan Foto Asli */}
-          {loading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-                <div key={i} className="h-64 bg-white rounded-2xl animate-pulse border border-slate-200" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-              {filteredFlavors.map((item) => {
-                const { baseName, meta, reguler, jumbo } = item;
-
-                // Produk default untuk kartu single-size (Jumbo atau Reguler atau Topping)
-                const isProdActive = (p?: Product) => p && p.active_status !== false;
-                const activeJumbo = isProdActive(jumbo) ? jumbo : undefined;
-                const activeReguler = isProdActive(reguler) ? reguler : undefined;
-                const defaultProd = activeJumbo || activeReguler || item.single || jumbo || reguler;
-                const checkDefault = defaultProd ? checkCanAddProduct(defaultProd, 1) : { canAdd: false, reason: "Menu tidak aktif" };
-                const isSingleSize = (!activeReguler && !!activeJumbo) || (!!activeReguler && !activeJumbo) || (!reguler && !jumbo && !!item.single);
-
-                return (
-                  <div
-                    key={baseName}
-                    onClick={() => {
-                      // Seluruh kartu bisa diketuk langsung untuk menu 1 ukuran
-                      if (isSingleSize && defaultProd && checkDefault.canAdd) {
-                        addToCart(defaultProd);
-                      }
-                    }}
-                    className={`bg-white rounded-2xl p-2.5 sm:p-3 shadow-xs border border-slate-200/90 flex flex-col justify-between relative overflow-hidden select-none group ${
-                      isSingleSize && checkDefault.canAdd
-                        ? "cursor-pointer active:scale-[0.98] hover:border-emerald-500"
-                        : ""
-                    }`}
-                  >
-                    <div>
-                      {/* Foto Minuman Asli dari Poster Teh Poci */}
-                      <div className="relative w-full h-32 xs:h-36 sm:h-40 bg-gradient-to-b from-amber-50/70 via-white to-emerald-50/40 rounded-xl overflow-hidden flex items-center justify-center p-2 mb-2 border border-slate-100">
-                        <img
-                          src={meta.imageUrl || "/images/products/original_jumbo.png"}
-                          alt={baseName}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                        {/* Badge Kategori & Utama */}
-                        <div className="absolute top-2 left-2 flex flex-col gap-1 z-10">
-                          <span className={`px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase shadow-xs ${meta.badgeBg} ${meta.badgeText}`}>
-                            {meta.category === "original"
-                              ? "Original"
-                              : meta.category === "milky"
-                              ? "Milky"
-                              : "Fruit"}
-                          </span>
-                          {baseName.toLowerCase().includes("jasmine") && (
-                            <span className="bg-emerald-600 text-white text-[8px] sm:text-[9px] font-black uppercase px-2 py-0.5 rounded-full shadow-xs">
-                              ⭐ Utama
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Judul Minuman (Ukuran Lebih Besar & Tebal untuk Tablet) */}
-                      <h3
-                        className="font-extrabold text-sm sm:text-base lg:text-lg text-slate-900 leading-snug line-clamp-2 min-h-[2.6rem] flex items-center mb-1"
-                        title={baseName}
-                      >
-                        {baseName}
-                      </h3>
-                    </div>
-
-                    {/* Action Area: Dual Size (Jasmine) vs Single Size */}
-                    {reguler && jumbo && isProdActive(reguler) && isProdActive(jumbo) ? (
-                      <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100">
-                        {(() => {
-                          const checkReg = checkCanAddProduct(reguler, 1);
-                          const isDisabled = !checkReg.canAdd;
-                          return (
-                            <button
-                              type="button"
-                              disabled={isDisabled}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (checkReg.canAdd) addToCart(reguler);
-                              }}
-                              title={isDisabled ? checkReg.reason : "Tambah Reguler"}
-                              className={`py-2 px-1.5 rounded-xl font-bold transition flex flex-col items-center justify-center border text-center ${
-                                isDisabled
-                                  ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60"
-                                  : "bg-slate-50 hover:bg-emerald-600 hover:text-white text-slate-800 border-slate-200 shadow-2xs active:scale-95 cursor-pointer"
-                              }`}
-                            >
-                              <span className="text-[10px] sm:text-xs font-bold">
-                                {isShiftClosed ? "Reguler (Tutup)" : isDisabled ? (reguler.active_status === false ? "Nonaktif" : "Habis") : "Reguler"}
-                              </span>
-                              <span className={`text-[11px] sm:text-xs font-mono font-black ${isDisabled ? (isShiftClosed ? "text-slate-500" : "text-slate-400 line-through") : "text-emerald-800 hover:text-white"}`}>
-                                {formatRupiah(reguler.price)}
-                              </span>
-                            </button>
-                          );
-                        })()}
-
-                        {(() => {
-                          const checkJumbo = checkCanAddProduct(jumbo, 1);
-                          const isDisabled = !checkJumbo.canAdd;
-                          return (
-                            <button
-                              type="button"
-                              disabled={isDisabled}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (checkJumbo.canAdd) addToCart(jumbo);
-                              }}
-                              title={isDisabled ? checkJumbo.reason : "Tambah Jumbo"}
-                              className={`py-2 px-1.5 rounded-xl font-bold transition flex flex-col items-center justify-center border text-center ${
-                                isDisabled
-                                  ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60"
-                                  : "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs active:scale-95 cursor-pointer"
-                              }`}
-                            >
-                              <span className="text-[10px] sm:text-xs font-bold">
-                                {isShiftClosed ? "Jumbo (Tutup)" : isDisabled ? (jumbo.active_status === false ? "Nonaktif" : "Habis") : "Jumbo"}
-                              </span>
-                              <span className={`text-[11px] sm:text-xs font-mono font-black ${isDisabled ? (isShiftClosed ? "text-slate-500" : "text-slate-300 line-through") : "text-white"}`}>
-                                {formatRupiah(jumbo.price)}
-                              </span>
-                            </button>
-                          );
-                        })()}
-                      </div>
-                    ) : (
-                      // Single Size (Semua varian rasa jumbo & topping)
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
-                        <div>
-                          <span className={`text-xs xs:text-sm sm:text-base font-mono font-black ${!checkDefault.canAdd ? (isShiftClosed ? "text-slate-500" : "text-slate-400 line-through") : "text-emerald-900"}`}>
-                            {defaultProd ? formatRupiah(defaultProd.price) : "-"}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={!checkDefault.canAdd}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (defaultProd && checkDefault.canAdd) addToCart(defaultProd);
-                          }}
-                          title={!checkDefault.canAdd ? checkDefault.reason : "Pesan Menu"}
-                          className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition flex items-center gap-1 shadow-2xs ${
-                            !checkDefault.canAdd
-                              ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-60"
-                              : "bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95 cursor-pointer"
-                          }`}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>
-                            {isShiftClosed ? "Shift Tutup" : !checkDefault.canAdd ? (defaultProd?.active_status === false ? "Nonaktif" : "Habis") : "Pesan"}
-                          </span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <ProductGrid
+            loading={loading}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            activeCategory={activeCategory}
+            onCategoryChange={setActiveCategory}
+            groupedFlavors={groupedFlavors}
+            filteredFlavors={filteredFlavors}
+            availabilityMap={productAvailabilityMap}
+            isShiftClosed={isShiftClosed}
+            onAddToCart={addToCart}
+          />
         </div>
 {/* Right Column: Active Cart & Checkout (Desktop Only - Fit 800px+ Viewport Without Clipping) */}
         <div className="hidden lg:flex lg:col-span-4 flex-col lg:sticky lg:top-20 lg:h-[calc(100vh-6rem)]">
