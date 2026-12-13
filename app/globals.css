@@ -33,6 +33,14 @@ body {
   .text-\[11px\] { font-size: 14px !important; }
 }
 
+/* Mode Ringan POS: matikan transition & animasi dekoratif untuk tablet RAM 2 GB */
+.lite-mode *,
+.lite-mode *::before,
+.lite-mode *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
 /* Styling Khusus Cetak Nota Thermal POS (58mm / 80mm) */
 @media print {
   @page {

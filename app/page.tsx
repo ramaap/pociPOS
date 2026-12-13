@@ -256,6 +256,30 @@ export default function PosTerminalPage() {
 
   const [isSimulationMode, setIsSimulationMode] = useState<boolean>(false);
   const [showSimulationButton, setShowSimulationButton] = useState<boolean>(false);
+  const [isLiteMode, setIsLiteMode] = useState<boolean>(true);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("poci_lite_mode");
+      if (saved === "false") {
+        setIsLiteMode(false);
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+  }, []);
+
+  const toggleLiteMode = () => {
+    setIsLiteMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("poci_lite_mode", next ? "true" : "false");
+      } catch {
+        // Abaikan jika localStorage tidak tersedia
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -711,11 +735,21 @@ export default function PosTerminalPage() {
 
   useEffect(() => {
     if (selectedOutletId) {
-      const cached = localStorage.getItem("cached_poci_pantun_" + selectedOutletId);
-      if (cached) setPantunText(cached);
-      fetchPantun();
+      try {
+        const cached = localStorage.getItem("cached_poci_pantun_" + selectedOutletId);
+        if (cached) setPantunText(cached);
+      } catch {
+        // Abaikan jika localStorage tidak tersedia
+      }
+      if (!isLiteMode) {
+        fetchPantun();
+      }
 
       setIsBrewAlertDismissed(false);
+    }
+
+    if (isLiteMode) {
+      return;
     }
 
     // Auto-update pantun berima setiap 15 menit sekali (15 * 60 * 1000 ms)
@@ -724,7 +758,7 @@ export default function PosTerminalPage() {
     }, 15 * 60 * 1000);
 
     return () => clearInterval(timer);
-  }, [selectedOutletId]);
+  }, [selectedOutletId, isLiteMode]);
 
   // ================= OPENING KEDAI / BUKA SHIFT STATE =================
   const [isOpeningModalOpen, setIsOpeningModalOpen] = useState<boolean>(false);
@@ -2798,16 +2832,16 @@ export default function PosTerminalPage() {
   }, [isTeaCritical]);
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col">
+    <div className={`min-h-screen bg-slate-100 flex flex-col ${isLiteMode ? "lite-mode" : ""}`}>
             {/* Top Navbar */}
-      <header className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white relative lg:sticky lg:top-0 z-30 shadow-md w-full">
+      <header className="bg-emerald-900 text-white relative lg:sticky lg:top-0 z-30 shadow-sm w-full">
         <div className="max-w-7xl mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3 space-y-2 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-4">
           
           {/* ================= BARIS BRAND HEADER & STATUS ================= */}
           <div className="flex items-center justify-between gap-2 min-w-0">
             {/* Logo & Brand Name */}
             <div className="flex items-center space-x-2 sm:space-x-2.5 min-w-0">
-              <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-white p-1 flex items-center justify-center shadow-md shrink-0 border border-amber-300 overflow-hidden">
+              <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-white p-1 flex items-center justify-center shadow-sm shrink-0 border border-amber-300 overflow-hidden">
                 <img src="/logo.jpg" alt="Logo Teh Cap Poci" className="w-full h-full object-contain" />
               </div>
               <div className="min-w-0">
@@ -2918,7 +2952,7 @@ export default function PosTerminalPage() {
                 className="fixed inset-0 bg-black/75 z-40 transition-opacity lg:hidden"
                 onClick={() => setIsMobileOperasionalOpen(false)}
               />
-              <div className="absolute top-full left-0 right-0 mx-2.5 mt-2 bg-white rounded-2xl shadow-2xl border-2 border-emerald-600 z-50 p-3.5 space-y-2 text-slate-800 lg:hidden animate-in fade-in slide-in-from-top-2 duration-150">
+              <div className="absolute top-full left-0 right-0 mx-2.5 mt-2 bg-white rounded-2xl shadow-sm border-2 border-emerald-600 z-50 p-3.5 space-y-2 text-slate-800 lg:hidden">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                   <div className="flex items-center gap-2">
                     <Sliders className="w-4 h-4 text-emerald-700" />
@@ -3017,6 +3051,21 @@ export default function PosTerminalPage() {
                       Catat +
                     </span>
                   </button>
+
+                  {/* c. Mode Ringan */}
+                  <button
+                    type="button"
+                    onClick={toggleLiteMode}
+                    className="w-full flex items-center justify-between p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-left cursor-pointer"
+                  >
+                    <div>
+                      <div className="text-xs font-extrabold text-slate-900">Mode Ringan Tablet</div>
+                      <div className="text-[11px] text-slate-500">Matikan animasi &amp; auto-pantun</div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-lg text-[11px] font-bold ${isLiteMode ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}>
+                      {isLiteMode ? "AKTIF" : "NONAKTIF"}
+                    </span>
+                  </button>
                 </div>
               </div>
             </>
@@ -3031,7 +3080,7 @@ export default function PosTerminalPage() {
               onClick={() => openOpeningModal()}
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm ${
                 currentOutletObj?.shift_status === "closed"
-                  ? "bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-300 animate-pulse font-extrabold cursor-pointer"
+                  ? "bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-300 font-extrabold cursor-pointer"
                   : "opacity-60 cursor-not-allowed bg-slate-800/70 text-slate-200 border border-slate-700 shadow-none"
               }`}
               title={
@@ -3142,7 +3191,7 @@ export default function PosTerminalPage() {
               className={`flex items-center space-x-1 px-3 py-1.5 rounded-xl text-xs font-semibold shadow-2xs shrink-0 transition ${
                 isOnline
                   ? "bg-emerald-950/70 text-emerald-200 border border-emerald-600/50"
-                  : "bg-rose-950/90 text-rose-200 border border-rose-500 animate-pulse"
+                  : "bg-rose-950/90 text-rose-200 border border-rose-500"
               }`}
             >
               {isOnline ? (
@@ -3157,6 +3206,20 @@ export default function PosTerminalPage() {
                 </>
               )}
             </div>
+
+            {/* Toggle Mode Ringan */}
+            <button
+              type="button"
+              onClick={toggleLiteMode}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border shrink-0 cursor-pointer ${
+                isLiteMode
+                  ? "bg-emerald-950/80 text-emerald-200 border-emerald-500/60"
+                  : "bg-slate-800 text-slate-300 border-slate-600"
+              }`}
+              title="Mode Ringan: matikan animasi & auto-fetch pantun untuk tablet 2 GB RAM"
+            >
+              {isLiteMode ? "Ringan: ON" : "Ringan: OFF"}
+            </button>
 
             {/* Sync Button */}
             {pendingSyncCount > 0 && (
@@ -3834,7 +3897,7 @@ export default function PosTerminalPage() {
                         addToCart(defaultProd);
                       }
                     }}
-                    className={`bg-white rounded-2xl p-2.5 sm:p-3 shadow-xs hover:shadow-lg border border-slate-200/90 flex flex-col justify-between relative overflow-hidden transition select-none group ${
+                    className={`bg-white rounded-2xl p-2.5 sm:p-3 shadow-xs border border-slate-200/90 flex flex-col justify-between relative overflow-hidden select-none group ${
                       isSingleSize && checkDefault.canAdd
                         ? "cursor-pointer active:scale-[0.98] hover:border-emerald-500"
                         : ""
@@ -3846,7 +3909,7 @@ export default function PosTerminalPage() {
                         <img
                           src={meta.imageUrl || "/images/products/original_jumbo.png"}
                           alt={baseName}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          className="w-full h-full object-cover"
                           loading="lazy"
                         />
                         {/* Badge Kategori & Utama */}
@@ -4410,7 +4473,7 @@ export default function PosTerminalPage() {
                     setCashReceivedInput(formatNumberWithDots(totalAmount));
                     setIsCheckoutModalOpen(true);
                   }}
-                  className="py-2.5 sm:py-3 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-md hover:shadow-lg disabled:shadow-none transition flex items-center justify-center gap-1.5 text-xs sm:text-sm active:scale-[0.98] cursor-pointer"
+                  className="py-2.5 sm:py-3 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-sm disabled:shadow-none flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
                 >
                   <Banknote className="w-4 h-4 text-emerald-400" />
                   <span>Bayar Tunai</span>
@@ -4423,7 +4486,7 @@ export default function PosTerminalPage() {
                     setPaymentMethod("QRIS");
                     setIsCheckoutModalOpen(true);
                   }}
-                  className="py-2.5 sm:py-3 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-md hover:shadow-lg disabled:shadow-none transition flex items-center justify-center gap-1.5 text-xs sm:text-sm active:scale-[0.98] cursor-pointer"
+                  className="py-2.5 sm:py-3 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-sm disabled:shadow-none flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
                 >
                   <QrCode className="w-4 h-4 text-white" />
                   <span>Bayar QRIS</span>
@@ -4435,7 +4498,7 @@ export default function PosTerminalPage() {
       </main>
 
       {/* Mobile / Tablet (< lg) Sticky Bottom Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-2xl p-2.5 sm:p-3 block lg:hidden animate-in slide-in-from-bottom duration-200">
+      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-sm p-2.5 sm:p-3 block lg:hidden">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
           {/* Sisi Kiri: Ringkasan Keranjang & Pemicu Drawer */}
           <button
@@ -4512,7 +4575,7 @@ export default function PosTerminalPage() {
           />
 
           {/* Drawer Container */}
-          <div className="absolute inset-x-0 bottom-0 bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 max-h-[85vh] flex flex-col animate-in slide-in-from-bottom duration-200">
+          <div className="absolute inset-x-0 bottom-0 bg-white rounded-t-3xl shadow-sm border-t border-slate-200 max-h-[85vh] flex flex-col">
             {/* Drawer Header */}
             <div className="p-3.5 sm:p-4 border-b border-slate-100 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
@@ -4946,7 +5009,7 @@ export default function PosTerminalPage() {
 
                   <div className="text-center pb-2 border-b border-dashed border-slate-300">
                     <img
-                      src="/logo-struk.png"
+                      src="/logo-struk-128.png"
                       alt="Logo Teh Poci"
                       className="w-16 h-16 mx-auto mb-1.5 object-contain"
                     />
@@ -6771,7 +6834,7 @@ export default function PosTerminalPage() {
         <div id="thermal-receipt-print-area" className="hidden print:block">
           <div style={{ textAlign: "center", paddingBottom: "4px" }}>
             <img
-              src="/logo-struk.png"
+              src="/logo-struk-128.png"
               alt="Logo Teh Poci"
               style={{
                 width: "56px",
