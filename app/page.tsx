@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useTransition, useMemo, useRef } from "react";
 import Link from "next/link";
+import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
 import {
   ShoppingBag,
   Plus,
@@ -71,6 +72,7 @@ interface Outlet {
   address?: string;
   target_cups?: number;
   initial_cash?: number;
+  closedDays?: string;
   shift_status?: "open" | "closed";
   last_opened_at?: string;
   last_closed_at?: string;
@@ -361,10 +363,8 @@ export default function PosTerminalPage() {
   };
 
   // ================= RE-BREWING & DISPENSER TEH (WATER BARREL 8L) STATE =================
-  const [brewLiquidMl, setBrewLiquidMl] = useState<number>(8000);
   const [isBrewAlertDismissed, setIsBrewAlertDismissed] = useState<boolean>(false);
   const [isBrewModalOpen, setIsBrewModalOpen] = useState<boolean>(false);
-  const [customBrewInput, setCustomBrewInput] = useState<string>("8000");
   const [brewSuccessToast, setBrewSuccessToast] = useState<string | null>(null);
 
   // Notifikasi nada lembut (chime) menggunakan Web Audio API tanpa perlu file eksternal
@@ -406,41 +406,52 @@ export default function PosTerminalPage() {
     );
   };
 
-  const calculateCartTeaLiquid = (items: CartItem[]) => {
-    return items.reduce((sum, item) => {
-      if (item.isPromoVoucher) return sum;
-      if (isNonTeaBeverage(item.product.name)) return sum;
-      const pName = item.product.name.toLowerCase();
-      const mlPerCup = pName.includes("reguler") ? 180 : 200;
-      return sum + mlPerCup * item.quantity;
-    }, 0);
-  };
+  // Aturan jenis premix sama dengan /api/checkout: non-teh -> null, nama "jasmine" -> jasmine, sisanya vanilla
+  type PremixType = "jasmine" | "vanilla";
+  const getPremixType = (name: string): PremixType | null =>
+    isNonTeaBeverage(name) ? null : name.toLowerCase().includes("jasmine") ? "jasmine" : "vanilla";
 
-  // Handler pemotongan cairan teh di dispenser barrel saat transaksi selesai
-  const deductBrewLiquidForCart = (cartItems: CartItem[]) => {
-    const teaLiquidUsed = calculateCartTeaLiquid(cartItems);
-    if (teaLiquidUsed > 0 && selectedOutletId) {
-      setBrewLiquidMl((prev) => {
-        const nextVal = Math.max(0, prev - teaLiquidUsed);
-        localStorage.setItem("poci_brew_barrel_ml_" + selectedOutletId, String(nextVal));
-        if (prev > 3000 && nextVal <= 3000) {
-          playBrewAlertChime();
-          setIsBrewAlertDismissed(false); // Munculkan kembali banner alert jika sebelumnya disembunyikan
-        }
-        return nextVal;
+  const premixMlPerCup = (name: string) => (name.toLowerCase().includes("reguler") ? 180 : 200);
+
+  const calculateCartPremixMl = (items: CartItem[], type: PremixType) =>
+    items.reduce(
+      (sum, item) =>
+        item.isPromoVoucher || getPremixType(item.product.name) !== type
+          ? sum
+          : sum + premixMlPerCup(item.product.name) * item.quantity,
+      0
+    );
+
+  // Baris stok premix kedai (tidak ada baris = tidak ada gate untuk jenis tsb)
+  const getPremixMaterial = (type: PremixType) =>
+    rawMaterials.find((m) => m.name.toLowerCase().includes("larutan premix " + type));
+
+  // Potong premix di layar saat transaksi selesai (online: loadData() lalu menimpa dengan nilai server)
+  const deductPremixForCart = (cartItems: CartItem[]) => {
+    const used = {
+      jasmine: calculateCartPremixMl(cartItems, "jasmine"),
+      vanilla: calculateCartPremixMl(cartItems, "vanilla"),
+    };
+    if (used.jasmine + used.vanilla <= 0 || !selectedOutletId) return;
+    setRawMaterials((prev) => {
+      const next = prev.map((m) => {
+        const n = m.name.toLowerCase();
+        const ml = n.includes("larutan premix jasmine") ? used.jasmine : n.includes("larutan premix vanilla") ? used.vanilla : 0;
+        return ml > 0 ? { ...m, current_stock: Math.max(0, m.current_stock - ml) } : m;
       });
-    }
+      localStorage.setItem("cached_poci_materials_" + selectedOutletId, JSON.stringify(next));
+      return next;
+    });
   };
 
   const [brewTeaType, setBrewTeaType] = useState<"jasmine" | "vanilla">("jasmine");
   const [isBrewingTea, setIsBrewingTea] = useState<boolean>(false);
 
   // Handler isi ulang / reset batch seduhan (default 8.000 ml = 8 Liter -> potong 4 sachet Teh Jumbo)
-  const handleRefillBrewBatch = async (amount = 8000, addedBrewMl?: number) => {
-    const val = Math.max(0, amount);
+  const handleRefillBrewBatch = async (addedBrewMl: number) => {
     let deductInfo = "";
 
-    if (addedBrewMl && addedBrewMl > 0 && selectedOutletId) {
+    if (addedBrewMl > 0 && selectedOutletId) {
       setIsBrewingTea(true);
       try {
         const res = await fetch("/api/tea-brew", {
@@ -459,6 +470,15 @@ export default function PosTerminalPage() {
               m.id === data.rawMaterialId ? { ...m, current_stock: data.remainingSachets } : m
             )
           );
+          // Premix +addedBrewMl di layar; baris baru (di-upsert API) -> ambil ulang dari server
+          const premixMat = getPremixMaterial(brewTeaType);
+          if (premixMat) {
+            setRawMaterials((prev) =>
+              prev.map((m) => (m.id === premixMat.id ? { ...m, current_stock: m.current_stock + addedBrewMl } : m))
+            );
+          } else {
+            loadData(selectedOutletId);
+          }
           deductInfo = ` (Potong -${data.sachetsDeducted} sachet ${data.rawMaterialName}, sisa: ${data.remainingSachets} sachet)`;
         }
       } catch (err) {
@@ -468,15 +488,10 @@ export default function PosTerminalPage() {
       }
     }
 
-    setBrewLiquidMl(val);
-    setCustomBrewInput(String(val));
-    if (selectedOutletId) {
-      localStorage.setItem("poci_brew_barrel_ml_" + selectedOutletId, String(val));
-    }
     setIsBrewAlertDismissed(false);
     setIsBrewModalOpen(false);
     setBrewSuccessToast(
-      `✅ Dispenser teh berhasil diisi ulang: ${(val / 1000).toFixed(1)}L (${val.toLocaleString("id-ID")} ml) siap disajikan!${deductInfo}`
+      `✅ +${(addedBrewMl / 1000).toFixed(1)}L premix ${brewTeaType === "vanilla" ? "Vanilla" : "Jasmine"} siap disajikan!${deductInfo}`
     );
     setTimeout(() => setBrewSuccessToast(null), 5000);
   };
@@ -700,17 +715,6 @@ export default function PosTerminalPage() {
       if (cached) setPantunText(cached);
       fetchPantun();
 
-      // Muat sisa cairan teh di dispenser barrel untuk outlet ini
-      const savedBrew = localStorage.getItem("poci_brew_barrel_ml_" + selectedOutletId);
-      if (savedBrew !== null && !isNaN(Number(savedBrew))) {
-        const num = Number(savedBrew);
-        setBrewLiquidMl(num);
-        setCustomBrewInput(String(num));
-      } else {
-        setBrewLiquidMl(8000);
-        setCustomBrewInput("8000");
-        localStorage.setItem("poci_brew_barrel_ml_" + selectedOutletId, "8000");
-      }
       setIsBrewAlertDismissed(false);
     }
 
@@ -733,6 +737,8 @@ export default function PosTerminalPage() {
   const [openingDeductMasterVanillaSachet, setOpeningDeductMasterVanillaSachet] = useState<number>(0);
   const [openingLoading, setOpeningLoading] = useState<boolean>(false);
   const [openingMessage, setOpeningMessage] = useState<string | null>(null);
+  const [closedDayPin, setClosedDayPin] = useState<string>("");
+  const [needClosedDayPin, setNeedClosedDayPin] = useState<boolean>(false);
 
   const openOpeningModal = (targetOutletId?: string) => {
     const activeId = targetOutletId || selectedOutletId;
@@ -752,6 +758,8 @@ export default function PosTerminalPage() {
     });
     setOpeningStockValues(initialStocks);
     setOpeningMessage(null);
+    setClosedDayPin("");
+    setNeedClosedDayPin(false);
     setIsOpeningModalOpen(true);
   };
 
@@ -786,6 +794,7 @@ export default function PosTerminalPage() {
           added_vanilla_tea_ml: Number(openingBroughtVanillaMl) || 0,
           deduct_master_jasmine_sachet: Number(openingDeductMasterJasmineSachet) || 0,
           deduct_master_vanilla_sachet: Number(openingDeductMasterVanillaSachet) || 0,
+          ...(closedDayPin ? { owner_pin: closedDayPin } : {}),
         }),
       });
 
@@ -794,14 +803,6 @@ export default function PosTerminalPage() {
         try {
           localStorage.removeItem(`poci_local_sales_history_${selectedOutletId}`);
         } catch {}
-        const extraTeaMl = (Number(openingBroughtJasmineMl) || 0) + (Number(openingBroughtVanillaMl) || 0);
-        if (extraTeaMl > 0) {
-          setBrewLiquidMl((prev) => {
-            const nextVal = prev + extraTeaMl;
-            localStorage.setItem("poci_brew_barrel_ml_" + selectedOutletId, String(nextVal));
-            return nextVal;
-          });
-        }
         setOpeningMessage("✅ " + resJson.message);
         loadData(selectedOutletId);
         try {
@@ -815,6 +816,10 @@ export default function PosTerminalPage() {
           setOpeningMessage(null);
         }, 1200);
       } else {
+        if (resJson.code === "OUTLET_CLOSED_TODAY" && (res.status === 403 || res.status === 401)) {
+          setNeedClosedDayPin(true);
+          setClosedDayPin("");
+        }
         setOpeningMessage("❌ " + (resJson.error || "Gagal membuka shift kedai"));
       }
     } catch {
@@ -1244,18 +1249,17 @@ export default function PosTerminalPage() {
     }
 
     // 1. Cek Ketersediaan Cairan Teh di Dispenser Barrel (Reguler: 180 ml, Jumbo / Varian: 200 ml, Topping & Menu Kopi: 0 ml)
-    const pName = product.name.toLowerCase();
-    if (!isNonTeaBeverage(product.name)) {
-      const teaPerCup = pName.includes("reguler") ? 180 : 200;
-      const additionalTeaNeeded = teaPerCup * delta;
-      const currentTeaInCart = calculateCartTeaLiquid(cart);
-      const remainingTeaDispenser = brewLiquidMl - currentTeaInCart;
+    const premixType = getPremixType(product.name);
+    const premixMat = premixType ? getPremixMaterial(premixType) : undefined;
+    if (premixType && premixMat) {
+      const additionalTeaNeeded = premixMlPerCup(product.name) * delta;
+      const remainingTeaDispenser = Math.max(0, premixMat.current_stock) - calculateCartPremixMl(cart, premixType);
 
       if (remainingTeaDispenser < additionalTeaNeeded) {
         const sisaTeh = Math.max(0, Math.round(remainingTeaDispenser));
         return {
           canAdd: false,
-          reason: `Stok teh di dispenser habis/kurang! Sisa: ${sisaTeh} ml (butuh ${additionalTeaNeeded} ml). Silakan Re-Brew teh 8L terlebih dahulu.`,
+          reason: `Larutan Premix ${premixType === "vanilla" ? "Vanilla" : "Jasmine"} kurang! Sisa: ${sisaTeh} ml (butuh ${additionalTeaNeeded} ml). Silakan Selesai Brew teh ${premixType}.`,
         };
       }
     }
@@ -1912,8 +1916,11 @@ export default function PosTerminalPage() {
 
         // Hitung ketersediaan bahan di kedai untuk menyajikan bonus fisik sekarang
         const nonPromoItems = prev.filter((i) => !i.isPromoFree || i.isRedeemedVoucher);
-        const nonPromoTeaNeeded = calculateCartTeaLiquid(nonPromoItems);
-        const availableTeaForBonus = Math.max(0, brewLiquidMl - nonPromoTeaNeeded);
+        // Bonus = Ori Jumbo (jasmine) -> cek premix Jasmine saja; tanpa baris premix = tidak ada gate
+        const jasmineMat = getPremixMaterial("jasmine");
+        const availableTeaForBonus = jasmineMat
+          ? Math.max(0, Math.max(0, jasmineMat.current_stock) - calculateCartPremixMl(nonPromoItems, "jasmine"))
+          : Infinity;
 
         const cupJumboMat = rawMaterials.find((m) => m.name === "Cup Jumbo");
         const gulaCairMat = rawMaterials.find(
@@ -1995,7 +2002,7 @@ export default function PosTerminalPage() {
         return prev;
       }
     });
-  }, [flavoredTeaCount, products, brewLiquidMl, rawMaterials, promoCampaign]);
+  }, [flavoredTeaCount, products, rawMaterials, promoCampaign]);
 
   const clearCart = () => {
     setCart([]);
@@ -2021,13 +2028,17 @@ export default function PosTerminalPage() {
     }
     if (cart.length === 0 || !selectedOutletId) return;
 
-    // Safety check stok teh di dispenser barrel
-    const totalTeaNeeded = calculateCartTeaLiquid(cart);
-    if (totalTeaNeeded > brewLiquidMl) {
-      alert(
-        `Pesanan tidak dapat diproses karena stok teh di dispenser tidak mencukupi!\nButuh: ${totalTeaNeeded} ml, Sisa di Dispenser: ${brewLiquidMl} ml.\nSilakan lakukan Re-Brew teh 8L terlebih dahulu.`
-      );
-      return;
+    // Safety check stok Larutan Premix per jenis (tanpa baris premix = tidak dicek)
+    for (const type of ["jasmine", "vanilla"] as const) {
+      const mat = getPremixMaterial(type);
+      const needed = calculateCartPremixMl(cart, type);
+      const stock = Math.max(0, mat?.current_stock || 0);
+      if (mat && needed > stock) {
+        alert(
+          `Pesanan tidak dapat diproses karena Larutan Premix ${type === "vanilla" ? "Vanilla" : "Jasmine"} tidak mencukupi!\nButuh: ${needed} ml, Sisa: ${stock} ml.\nSilakan Selesai Brew teh ${type} terlebih dahulu.`
+        );
+        return;
+      }
     }
 
     // Persiapkan data struk nota thermal sebelum cart dikosongkan
@@ -2278,7 +2289,7 @@ export default function PosTerminalPage() {
             return updated;
           });
         }
-        deductBrewLiquidForCart(cart);
+        deductPremixForCart(cart);
         setTodayCupsSold((prev) => {
           const updated = prev + targetEligibleCups;
           localStorage.setItem("cached_poci_today_cups_" + selectedOutletId, String(updated));
@@ -2728,15 +2739,32 @@ export default function PosTerminalPage() {
   const premixVanillaMl = Math.max(0, premixVanillaMaterial?.current_stock || 0);
   const totalPremixMl = premixJasmineMl + premixVanillaMl;
 
-  // Sisa Teh Dispenser (Batch 8L) reaktif terhadap isi keranjang aktif
-  const currentTeaInCart = calculateCartTeaLiquid(cart);
-  const availableTeaStockMl = Math.max(0, brewLiquidMl - currentTeaInCart);
-  const teaJumboCupsLeft = Math.floor(availableTeaStockMl / 200);
-  const teaRegulerCupsLeft = Math.floor(availableTeaStockMl / 180);
-  const isTeaLow = availableTeaStockMl <= 3000 && availableTeaStockMl > 1500;
-  const isTeaCritical = availableTeaStockMl <= 1500;
+  // Alert premix per jenis (hanya jenis yang punya baris stok), reaktif terhadap isi keranjang aktif
+  const premixAlerts = (
+    [
+      { type: "jasmine", label: "Premix Jasmine", mat: premixJasmineMaterial },
+      { type: "vanilla", label: "Premix Vanilla", mat: premixVanillaMaterial },
+    ] as const
+  ).flatMap(({ type, label, mat }) => {
+    if (!mat) return [];
+    const availableMl = Math.max(0, Math.max(0, mat.current_stock) - calculateCartPremixMl(cart, type));
+    return [
+      {
+        type,
+        label,
+        availableMl,
+        jumboLeft: Math.floor(availableMl / 200),
+        regulerLeft: Math.floor(availableMl / 180),
+        isLow: availableMl <= 3000 && availableMl > 1500,
+        isCritical: availableMl <= 1500,
+      },
+    ];
+  });
+  const isTeaLow = premixAlerts.some((a) => a.isLow);
+  const isTeaCritical = premixAlerts.some((a) => a.isCritical);
   const currentOutletObj = outlets.find((o) => o.id === selectedOutletId) || outlets[0];
   const isShiftClosed = !isSimulationMode && currentOutletObj?.shift_status === "closed";
+  const isClosedTodayOutlet = isClosedOn(new Date(), parseClosedDays(currentOutletObj?.closedDays));
   const dailyTargetCups = currentOutletObj?.target_cups || 100;
   const initialCash = isShiftClosed ? 0 : (currentOutletObj?.initial_cash || 0);
   const currentCashBalance = isShiftClosed ? 0 : Math.max(0, initialCash + todayCashIn - todayExpenseTotal);
@@ -3471,18 +3499,18 @@ export default function PosTerminalPage() {
 
           {/* Banner Notifikasi Re-Brewing Teh Dispenser */}
           {/* 1. Mode Chip Ramping (Peringatan Awal: Sisa Teh 1.501 - 3.000 ml) */}
-          {isTeaLow && !isBrewAlertDismissed && (
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 shadow-xs animate-in fade-in">
+          {!isBrewAlertDismissed && premixAlerts.filter((a) => a.isLow).map((a) => (
+            <div key={a.type} className="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 shadow-xs animate-in fade-in">
               <div className="flex items-center gap-2 min-w-0 truncate">
                 <span className="text-sm shrink-0">🫖</span>
                 <span className="truncate">
-                  Teh sisa <strong>{(availableTeaStockMl / 1000).toFixed(1)}L</strong> ({Math.round(availableTeaStockMl)} ml / 8L). Mulai panaskan air seduh 8L (~50 mnt).
+                  {a.label} sisa <strong>{(a.availableMl / 1000).toFixed(1)}L</strong> ({Math.round(a.availableMl)} ml / 8L). Mulai panaskan air seduh 8L (~50 mnt).
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsBrewConfirmModalOpen(true)}
+                  onClick={() => { setBrewTeaType(a.type); setIsBrewConfirmModalOpen(true); }}
                   className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95"
                 >
                   Selesai Brew (8L)
@@ -3504,11 +3532,11 @@ export default function PosTerminalPage() {
                 </button>
               </div>
             </div>
-          )}
+          ))}
 
           {/* 2. Mode Banner Kritis Penuh (Hanya Saat Sisa Teh <= 1.500 ml) */}
-          {isTeaCritical && !isBrewAlertDismissed && (
-            <div className="rounded-2xl p-3.5 sm:p-4 border bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white border-rose-500 shadow-lg shadow-rose-600/30 ring-2 ring-rose-400 transition-all animate-in fade-in slide-in-from-top-2">
+          {!isBrewAlertDismissed && premixAlerts.filter((a) => a.isCritical).map((a) => (
+            <div key={a.type} className="rounded-2xl p-3.5 sm:p-4 border bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white border-rose-500 shadow-lg shadow-rose-600/30 ring-2 ring-rose-400 transition-all animate-in fade-in slide-in-from-top-2">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-white/25 flex items-center justify-center text-2xl shrink-0 border border-white/40 shadow-inner">
@@ -3517,21 +3545,21 @@ export default function PosTerminalPage() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-white text-rose-800 shadow-xs">
-                        🚨 TEH DISPENSER SANGAT KRITIS
+                        🚨 {a.label.toUpperCase()} SANGAT KRITIS
                       </span>
                       <span className="text-xs font-mono font-bold text-white/95">
-                        Sisa {(availableTeaStockMl / 1000).toFixed(1)} Liter ({Math.round(availableTeaStockMl)} ml / 8.000 ml)
+                        Sisa {(a.availableMl / 1000).toFixed(1)} Liter ({Math.round(a.availableMl)} ml / 8.000 ml)
                       </span>
                     </div>
 
                     <h3 className="text-sm sm:text-base font-black tracking-tight text-white mt-1">
-                      Teh di Dispenser Barrel Hampir Habis! Segera Isi Ulang
+                      {a.label} Hampir Habis! Segera Isi Ulang
                     </h3>
 
                     <p className="text-xs text-white/95 mt-1 leading-snug">
                       Sisa teh cukup untuk{" "}
-                      <strong>~{teaJumboCupsLeft} cup Jumbo</strong> (200 ml) atau{" "}
-                      <strong>~{teaRegulerCupsLeft} cup Reguler</strong> (180 ml).
+                      <strong>~{a.jumboLeft} cup Jumbo</strong> (200 ml) atau{" "}
+                      <strong>~{a.regulerLeft} cup Reguler</strong> (180 ml).
                       Estimasi waktu merebus &amp; mendinginkan 8L teh adalah <strong>~50–60 menit</strong>. Masak air sekarang agar tidak kehabisan stok saat antrean!
                     </p>
                   </div>
@@ -3541,7 +3569,7 @@ export default function PosTerminalPage() {
                 <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 flex-wrap sm:flex-nowrap pt-1 sm:pt-0">
                   <button
                     type="button"
-                    onClick={() => setIsBrewConfirmModalOpen(true)}
+                    onClick={() => { setBrewTeaType(a.type); setIsBrewConfirmModalOpen(true); }}
                     className="flex-1 sm:flex-initial px-3.5 py-2 bg-white hover:bg-emerald-50 text-emerald-950 rounded-xl text-xs font-black shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                     title="Klik jika batch teh 8L baru sudah selesai diseduh dan dituang ke dispenser"
                   >
@@ -3573,11 +3601,11 @@ export default function PosTerminalPage() {
               <div className="mt-2.5 w-full bg-black/25 rounded-full h-1.5 overflow-hidden">
                 <div
                   className="h-full bg-white rounded-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, (availableTeaStockMl / 8000) * 100))}%` }}
+                  style={{ width: `${Math.min(100, Math.max(0, (a.availableMl / 8000) * 100))}%` }}
                 />
               </div>
             </div>
-          )}
+          ))}
 
           {/* Toast Sukses Re-Brewing / Isi Ulang Gula Cair */}
           {sugarSuccessToast && (
@@ -5749,6 +5777,27 @@ export default function PosTerminalPage() {
 
             <form onSubmit={handleSaveOpening} className="flex flex-col flex-1 min-h-0">
               <div className="space-y-4 my-4 overflow-y-auto flex-1 pr-1">
+              {(isClosedTodayOutlet || needClosedDayPin) && (
+                <div className="p-3 bg-amber-100 rounded-2xl border border-amber-300 text-xs text-amber-900 space-y-2">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <span>🚪</span> Hari ini kedai tutup (jadwal libur mingguan)
+                  </p>
+                  <p className="text-[11px] text-amber-800 leading-relaxed">
+                    Untuk tetap membuka shift hari ini, masukkan PIN Owner.
+                  </p>
+                  <input
+                    id="opening-closed-day-pin"
+                    name="closedDayPin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={closedDayPin}
+                    onChange={(e) => setClosedDayPin(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    placeholder="PIN Owner"
+                  />
+                </div>
+              )}
               {/* Panduan Ringkas */}
               <div className="p-3 bg-amber-50/80 rounded-2xl border border-amber-200 text-xs text-amber-900 space-y-1">
                 <p className="font-bold flex items-center gap-1.5">
@@ -6061,58 +6110,52 @@ export default function PosTerminalPage() {
 
             {/* Status Dispenser Saat Ini */}
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-600">Sisa Teh di Dispenser:</span>
-                <span className={`text-xs font-black px-2 py-0.5 rounded-full uppercase ${
-                  brewLiquidMl <= 1500
-                    ? "bg-rose-100 text-rose-700"
-                    : brewLiquidMl <= 3000
-                    ? "bg-amber-100 text-amber-800"
-                    : "bg-emerald-100 text-emerald-800"
-                }`}>
-                  {brewLiquidMl <= 1500 ? "Kritis" : brewLiquidMl <= 3000 ? "Perlu Re-Brew" : "Stok Aman"}
-                </span>
-              </div>
-
-              <div className="flex items-baseline justify-between">
-                <div className="text-2xl sm:text-3xl font-black font-mono text-slate-900">
-                  {(brewLiquidMl / 1000).toFixed(2)}{" "}
-                  <span className="text-sm font-bold text-slate-500">Liter</span>
+              <span className="text-xs font-bold text-slate-600 block">Sisa Larutan Premix di Kedai:</span>
+              {(
+                [
+                  { label: "Jasmine", mat: premixJasmineMaterial, ml: premixJasmineMl },
+                  { label: "Vanilla", mat: premixVanillaMaterial, ml: premixVanillaMl },
+                ] as const
+              ).map(({ label, mat, ml }) => (
+                <div key={label} className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-slate-800">Premix {label}</span>
+                    {mat ? (
+                      <span className={`text-xs font-black px-2 py-0.5 rounded-full uppercase ${
+                        ml <= 1500
+                          ? "bg-rose-100 text-rose-700"
+                          : ml <= 3000
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}>
+                        {ml <= 1500 ? "Kritis" : ml <= 3000 ? "Perlu Re-Brew" : "Stok Aman"}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-bold text-slate-400">belum terdaftar</span>
+                    )}
+                  </div>
+                  {mat && (
+                    <>
+                      <div className="flex items-baseline justify-between">
+                        <div className="text-xl font-black font-mono text-slate-900">
+                          {(ml / 1000).toFixed(2)} <span className="text-xs font-bold text-slate-500">Liter</span>
+                        </div>
+                        <div className="text-xs font-mono font-bold text-slate-500">
+                          {Math.round(ml).toLocaleString("id-ID")} ml · ~{Math.floor(ml / 200)} Jumbo / ~{Math.floor(ml / 180)} Reguler
+                        </div>
+                      </div>
+                      <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            ml <= 1500 ? "bg-rose-600" : ml <= 3000 ? "bg-amber-500" : "bg-emerald-600"
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, (ml / 8000) * 100))}%` }}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
-                <div className="text-xs font-mono font-bold text-slate-500">
-                  {Math.round(brewLiquidMl).toLocaleString("id-ID")} / 8.000 ml ({Math.round((brewLiquidMl / 8000) * 100)}%)
-                </div>
-              </div>
-
-              {/* Progress Bar */}
-              <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    brewLiquidMl <= 1500
-                      ? "bg-rose-600"
-                      : brewLiquidMl <= 3000
-                      ? "bg-amber-500"
-                      : "bg-emerald-600"
-                  }`}
-                  style={{ width: `${Math.min(100, Math.max(0, (brewLiquidMl / 8000) * 100))}%` }}
-                />
-              </div>
-
-              {/* Kalkulasi Per Cup */}
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <div className="p-2.5 bg-white rounded-xl border border-slate-200 text-center">
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Cup Jumbo (200 ml)</span>
-                  <span className="text-base font-black font-mono text-emerald-800">
-                    ~{Math.floor(brewLiquidMl / 200)} Cup
-                  </span>
-                </div>
-                <div className="p-2.5 bg-white rounded-xl border border-slate-200 text-center">
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Cup Reguler (180 ml)</span>
-                  <span className="text-base font-black font-mono text-slate-800">
-                    ~{Math.floor(brewLiquidMl / 180)} Cup
-                  </span>
-                </div>
-              </div>
+              ))}
             </div>
 
             {/* Pilih Jenis Teh yang Diseduh */}
@@ -6168,7 +6211,7 @@ export default function PosTerminalPage() {
               <button
                 type="button"
                 disabled={isBrewingTea}
-                onClick={() => handleRefillBrewBatch(8000, 8000)}
+                onClick={() => handleRefillBrewBatch(8000)}
                 className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-5 h-5 text-amber-300" />
@@ -6179,7 +6222,7 @@ export default function PosTerminalPage() {
                 <button
                   type="button"
                   disabled={isBrewingTea}
-                  onClick={() => handleRefillBrewBatch(Math.min(16000, brewLiquidMl + 2000), 2000)}
+                  onClick={() => handleRefillBrewBatch(2000)}
                   className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
                   + 2.000 ml (1 Sachet)
@@ -6187,43 +6230,10 @@ export default function PosTerminalPage() {
                 <button
                   type="button"
                   disabled={isBrewingTea}
-                  onClick={() => handleRefillBrewBatch(Math.min(16000, brewLiquidMl + 4000), 4000)}
+                  onClick={() => handleRefillBrewBatch(4000)}
                   className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 transition cursor-pointer disabled:opacity-50"
                 >
                   + 4.000 ml (2 Sachet)
-                </button>
-              </div>
-            </div>
-
-            {/* Form Penyesuaian Manual (ml) */}
-            <div className="pt-2 border-t border-slate-100">
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Atur Manual Volume Cairan Teh (ml):
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="number"
-                  min="0"
-                  max="16000"
-                  step="100"
-                  value={customBrewInput}
-                  onChange={(e) => setCustomBrewInput(e.target.value)}
-                  className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
-                  placeholder="Contoh: 8000"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const num = Number(customBrewInput);
-                    if (isNaN(num) || num < 0) {
-                      alert("Masukkan angka volume teh yang valid (minimal 0 ml).");
-                      return;
-                    }
-                    handleRefillBrewBatch(num);
-                  }}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl transition cursor-pointer"
-                >
-                  Simpan
                 </button>
               </div>
             </div>
@@ -6627,13 +6637,13 @@ export default function PosTerminalPage() {
                   type="button"
                   disabled={isBrewingTea}
                   onClick={() => {
-                    handleRefillBrewBatch(8000, 8000);
+                    handleRefillBrewBatch(8000);
                     setIsBrewConfirmModalOpen(false);
                   }}
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Ya, Set Dispenser 8L</span>
+                  <span>Ya, Tambah Premix 8L</span>
                 </button>
               </div>
             </div>

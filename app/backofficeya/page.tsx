@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
+import { parseClosedDays, wibDateStr, getOpenDaysInMonth, WEEKDAY_LABELS_ID } from "@/lib/closed-days";
 import {
   ShieldAlert,
   ArrowLeft,
@@ -65,6 +66,7 @@ interface Outlet {
   address?: string;
   target_cups?: number;
   initial_cash?: number;
+  closedDays?: string;
   todayCashIn?: number;
   todayExpenseTotal?: number;
   todayCupsSold?: number;
@@ -479,7 +481,7 @@ export default function AdminDashboardPage() {
   // ================= TAB 3: OUTLET MANAGEMENT STATE =================
   const [outletsList, setOutletsList] = useState<any[]>([]);
   const [isAddOutletOpen, setIsAddOutletOpen] = useState<boolean>(false);
-  const [newOutletForm, setNewOutletForm] = useState({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0 });
+  const [newOutletForm, setNewOutletForm] = useState<{ name: string; code: string; address: string; target_cups: number; initial_cash: number; closed_days: number[] }>({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0, closed_days: [] });
   const [outletLoading, setOutletLoading] = useState<boolean>(false);
   const [outletMessage, setOutletMessage] = useState<string | null>(null);
 
@@ -493,6 +495,7 @@ export default function AdminDashboardPage() {
     active_status: boolean;
     target_cups: number;
     initial_cash: number;
+    closed_days: number[];
   }>({
     id: "",
     name: "",
@@ -501,6 +504,7 @@ export default function AdminDashboardPage() {
     active_status: true,
     target_cups: 100,
     initial_cash: 0,
+    closed_days: [],
   });
   const [editOutletLoading, setEditOutletLoading] = useState<boolean>(false);
   const [editOutletMessage, setEditOutletMessage] = useState<string | null>(null);
@@ -2227,13 +2231,14 @@ export default function AdminDashboardPage() {
           address: newOutletForm.address,
           target_cups: Number(newOutletForm.target_cups) || 100,
           initial_cash: Number(newOutletForm.initial_cash) || 0,
+          closed_days: newOutletForm.closed_days,
         }),
       });
 
       const resJson = await res.json();
       if (res.ok) {
         setOutletMessage("✅ " + resJson.message);
-        setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0 });
+        setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0, closed_days: [] });
         loadOutlets();
         refreshData();
         try {
@@ -2278,6 +2283,31 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const renderClosedDaysPicker = (value: number[], onChange: (next: number[]) => void) => (
+    <div>
+      <label className="text-xs font-bold text-slate-700 block mb-1">Hari Tutup Mingguan</label>
+      <div className="flex flex-wrap gap-1.5">
+        {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+          const checked = value.includes(d);
+          return (
+            <label
+              key={d}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition ${checked ? "bg-amber-50 border-amber-300 text-amber-800" : "bg-slate-50 border-slate-300 text-slate-600"}`}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => onChange(checked ? value.filter((x) => x !== d) : [...value, d].sort((a, b) => a - b))}
+              />
+              <span>{WEEKDAY_LABELS_ID[d]}</span>
+            </label>
+          );
+        })}
+      </div>
+      <p className="text-[10px] text-slate-400 mt-1">Biaya tetap & target tidak dihitung di hari tutup. Kasir tetap bisa buka dengan PIN Owner.</p>
+    </div>
+  );
+
   const handleOpenEditOutlet = (outlet: any) => {
     setEditOutletForm({
       id: outlet.id,
@@ -2287,6 +2317,7 @@ export default function AdminDashboardPage() {
       active_status: outlet.active_status !== false,
       target_cups: outlet.target_cups || 100,
       initial_cash: outlet.initial_cash || 0,
+      closed_days: parseClosedDays(outlet.closedDays),
     });
     setEditOutletMessage(null);
     setIsEditOutletOpen(true);
@@ -2315,6 +2346,7 @@ export default function AdminDashboardPage() {
           active_status: editOutletForm.active_status,
           target_cups: Number(editOutletForm.target_cups) || 100,
           initial_cash: Number(editOutletForm.initial_cash) || 0,
+          closed_days: editOutletForm.closed_days,
         }),
       });
 
@@ -3674,8 +3706,8 @@ export default function AdminDashboardPage() {
                         -{formatRupiah(financeData?.cashFlow?.totalOutflow ?? financeData?.summary?.totalExpenses ?? 0)}
                       </h3>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-2 font-mono truncate" title="Belanja Es Batu, Gas LPG, Sedotan, dsb">
-                      Belanja Es, Gas, Kresek, dll
+                    <p className="text-[11px] text-slate-500 mt-2 font-mono truncate" title="HPP bahan terjual + belanja Es Batu, Gas LPG, Sedotan, beban tetap">
+                      HPP, belanja, beban tetap
                     </p>
                   </div>
 
@@ -4424,7 +4456,7 @@ export default function AdminDashboardPage() {
                           <span>📦</span> Alokasi Kas Keluar per Kategori Biaya
                         </h4>
                         <p className="text-xs text-slate-500">
-                          Total beban operasional periode ini: {formatRupiah(financeData?.cashFlow?.totalOutflow || 0)}
+                          Total beban operasional periode ini: {formatRupiah((financeData?.cashFlow?.variableOutflow || 0) + (financeData?.cashFlow?.fixedOutflow || 0))}
                         </p>
                       </div>
                       <span className="text-xs font-bold text-rose-600 font-mono">
@@ -4480,7 +4512,8 @@ export default function AdminDashboardPage() {
                                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
                                   <th className="py-2.5 px-3">Tanggal</th>
                                   <th className="py-2.5 px-3 text-right">Kas Masuk (Inflow)</th>
-                                  <th className="py-2.5 px-3 text-right">Kas Keluar (Outflow)</th>
+                                  <th className="py-2.5 px-3 text-right">HPP Bahan Baku</th>
+                                  <th className="py-2.5 px-3 text-right">Kas Keluar (Ops)</th>
                                   <th className="py-2.5 px-3 text-right">Arus Kas Bersih (Net)</th>
                                   <th className="py-2.5 px-3 text-center">Status Arus Kas</th>
                                 </tr>
@@ -4488,7 +4521,7 @@ export default function AdminDashboardPage() {
                               <tbody className="divide-y divide-slate-100 font-mono">
                                 {pagedItems.length === 0 ? (
                                   <tr>
-                                    <td colSpan={5} className="py-8 text-center text-slate-400 font-sans">
+                                    <td colSpan={6} className="py-8 text-center text-slate-400 font-sans">
                                       Belum ada riwayat pergerakan kas di periode ini
                                     </td>
                                   </tr>
@@ -4499,12 +4532,18 @@ export default function AdminDashboardPage() {
                                       <tr key={idx} className="hover:bg-slate-50/70 transition">
                                         <td className="py-2.5 px-3 font-sans font-bold text-slate-800">
                                           {d.label} ({d.date})
+                                          {d.isClosed && (
+                                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-bold">Tutup</span>
+                                          )}
                                         </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-emerald-700">
                                           +{formatRupiah(d.inflow || d.revenue || 0)}
                                         </td>
+                                        <td className="py-2.5 px-3 text-right font-bold text-amber-600">
+                                          {d.hpp > 0 ? `-${formatRupiah(d.hpp)}` : "Rp 0"}
+                                        </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-rose-600">
-                                          {d.outflow > 0 ? `-${formatRupiah(d.outflow)}` : "Rp 0"}
+                                          {(d.outflow || 0) - (d.hpp || 0) > 0 ? `-${formatRupiah((d.outflow || 0) - (d.hpp || 0))}` : "Rp 0"}
                                         </td>
                                         <td
                                           className={`py-2.5 px-3 text-right font-black ${net >= 0 ? "text-emerald-700" : "text-rose-600"
@@ -4515,14 +4554,16 @@ export default function AdminDashboardPage() {
                                         </td>
                                         <td className="py-2.5 px-3 text-center font-sans">
                                           <span
-                                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${net > 0
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${d.isClosed && net === 0
+                                              ? "bg-slate-100 text-slate-500 border border-slate-200"
+                                              : net > 0
                                               ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                               : net === 0
                                                 ? "bg-slate-50 text-slate-500"
                                                 : "bg-rose-50 text-rose-700 border border-rose-200"
                                               }`}
                                           >
-                                            {net > 0 ? "Surplus" : net === 0 ? "Impas (Rp 0)" : "Defisit"}
+                                            {d.isClosed && net === 0 ? "Tutup" : net > 0 ? "Surplus" : net === 0 ? "Impas (Rp 0)" : "Defisit"}
                                           </span>
                                         </td>
                                       </tr>
@@ -7015,7 +7056,7 @@ export default function AdminDashboardPage() {
 
               <button
                 onClick={() => {
-                  setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0 });
+                  setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0, closed_days: [] });
                   setOutletMessage(null);
                   setIsAddOutletOpen(true);
                 }}
@@ -7059,6 +7100,24 @@ export default function AdminDashboardPage() {
                         <Target className="w-3.5 h-3.5 text-sky-600" />
                         <span>Target: <strong>{outlet.target_cups || 100} cup / hari</strong></span>
                       </span>
+
+                      {(() => {
+                        const cd = parseClosedDays(outlet.closedDays);
+                        const wibNow = wibDateStr().split("-").map(Number);
+                        const openDays = getOpenDaysInMonth(wibNow[0], wibNow[1], cd);
+                        return (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold">
+                              <span>x {openDays} hari buka = <strong>{(outlet.target_cups || 100) * openDays} cup / bulan</strong></span>
+                            </span>
+                            {cd.length > 0 && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 text-xs font-bold">
+                                <span>Tutup: {cd.map((d) => WEEKDAY_LABELS_ID[d]).join(", ")}</span>
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
 
                       {outlet.todayCupsSold !== undefined && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold">
@@ -9271,6 +9330,8 @@ export default function AdminDashboardPage() {
                 <p className="text-[10px] text-slate-400 mt-1">Uang kembalian / modal kas awal yang dibawa kasir saat buka kedai. Otomatis masuk perhitungan laci POS.</p>
               </div>
 
+              {renderClosedDaysPicker(newOutletForm.closed_days, (next) => setNewOutletForm({ ...newOutletForm, closed_days: next }))}
+
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
                   Alamat Lengkap
@@ -9397,6 +9458,8 @@ export default function AdminDashboardPage() {
                 </div>
                 <p className="text-[10px] text-slate-400 mt-1">Uang modal kas awal / float laci kasir. Perubahan ini langsung disinkronkan ke kasir POS.</p>
               </div>
+
+              {renderClosedDaysPicker(editOutletForm.closed_days, (next) => setEditOutletForm({ ...editOutletForm, closed_days: next }))}
 
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">

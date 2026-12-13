@@ -1,5 +1,6 @@
 import { answerCallbackQuery, escapeHtml, sendMessage, sendWithButtons } from "@/lib/telegram";
 import { AGENT_CONFIG } from "./config";
+import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
 import { askGemini } from "./gemini";
 import {
   getBehaviorInstructions,
@@ -108,9 +109,14 @@ export async function sendEveningReport(targetWibDateStr?: string): Promise<void
       totalRevenue += rev;
       totalCups += cups;
       const pct = o.target_cups > 0 ? Math.round((cups / o.target_cups) * 100) : 0;
-      outletLines.push(
-        `• <b>${escapeHtml(o.name)}</b>: ${cups}/${o.target_cups} cup (${pct}%) — Rp ${rev.toLocaleString("id-ID")}`
-      );
+      const closedToday = isClosedOn(new Date(), parseClosedDays(o.closedDays));
+      if (closedToday && cups === 0) {
+        outletLines.push(`• <b>${escapeHtml(o.name)}</b>: 🚪 Libur (jadwal tutup)`);
+      } else {
+        outletLines.push(
+          `• <b>${escapeHtml(o.name)}</b>: ${cups}/${o.target_cups} cup (${pct}%) — Rp ${rev.toLocaleString("id-ID")}${closedToday ? " (buka di hari libur)" : ""}`
+        );
+      }
     }
 
     // Ambil selisih Kuning & Merah langsung dari DB ShiftClosing (tahan restart)
@@ -300,7 +306,11 @@ export async function handleOwnerMessage(text: string): Promise<void> {
         (s, t) => s + t.items.reduce((a, i) => a + i.quantity, 0),
         0
       );
-      return `- ${o.name} (${o.shift_status}): ${cups}/${o.target_cups} cup, Rp ${rev.toLocaleString("id-ID")}`;
+      const closedToday = isClosedOn(new Date(), parseClosedDays(o.closedDays));
+      if (closedToday && cups === 0) {
+        return `- ${o.name} (${o.shift_status}): 🚪 Libur (jadwal tutup)`;
+      }
+      return `- ${o.name} (${o.shift_status}): ${cups}/${o.target_cups} cup, Rp ${rev.toLocaleString("id-ID")}${closedToday ? " (buka di hari libur)" : ""}`;
     });
 
     const centralStockLines = materials.map(

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getAdminPin } from "@/lib/pin";
+import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +44,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { outlet_id, cash_float, stocks, notes } = body;
+    const { outlet_id, cash_float, stocks, notes, owner_pin } = body;
 
     if (!outlet_id) {
       return NextResponse.json({ error: "Kedai wajib dipilih" }, { status: 400 });
@@ -62,6 +64,25 @@ export async function POST(req: Request) {
     }
 
     const resolvedOutletId = outlet.id;
+
+    // Hari tutup mingguan: buka di hari libur hanya boleh dengan PIN Owner
+    if (isClosedOn(new Date(), parseClosedDays(outlet.closedDays))) {
+      const givenPin = String(owner_pin ?? "").trim();
+      if (!givenPin) {
+        return NextResponse.json(
+          {
+            error: "Hari ini kedai tutup (jadwal libur mingguan). Masukkan PIN Owner untuk tetap buka.",
+            code: "OUTLET_CLOSED_TODAY",
+          },
+          { status: 403 }
+        );
+      }
+      if (givenPin !== getAdminPin()) {
+        const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+        import("@/lib/agents/dispatcher").then((d) => d.onPinFailed(ip)).catch(() => {});
+        return NextResponse.json({ error: "PIN Owner salah", code: "OUTLET_CLOSED_TODAY" }, { status: 401 });
+      }
+    }
 
     const cashFloatNum = Number(cash_float);
     if (isNaN(cashFloatNum) || cashFloatNum < 0) {

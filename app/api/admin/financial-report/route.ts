@@ -1,5 +1,14 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  parseClosedDays,
+  wibDateStr,
+  isClosedOn,
+  getOpenDaysInMonth,
+  getClosedDatesInMonth,
+  dailyShareForDate,
+  intersectClosedDays,
+} from "@/lib/closed-days";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -195,6 +204,24 @@ export async function GET(req: Request) {
     // 3b. Query & Kalkulasi Beban Tetap Dinamis (Fixed Overhead Costs)
     const activeOutletsCount = outletId !== "all" ? 1 : Math.max(1, await prisma.outlet.count({ where: { active_status: true } }));
 
+    // Jadwal hari tutup mingguan per kedai (WIB). Biaya tetap & target hanya dihitung di hari buka.
+    const scopeOutletRows =
+      outletId && outletId !== "all"
+        ? await prisma.outlet.findMany({ where: { id: outletId }, select: { id: true, closedDays: true } })
+        : await prisma.outlet.findMany({ where: { active_status: true }, select: { id: true, closedDays: true } });
+    const closedByOutlet = new Map<string, number[]>(scopeOutletRows.map((o) => [o.id, parseClosedDays(o.closedDays)]));
+    const scopeClosed = intersectClosedDays(Array.from(closedByOutlet.values()));
+    const wibToday = wibDateStr(now);
+    const [curYear, curMonth] = wibToday.split("-").map(Number);
+    const opDayStrs: string[] = [];
+    for (let i = operationalPeriodDays - 1; i >= 0; i--) {
+      const ds = wibDateStr(new Date(now.getTime() - i * 86400000));
+      if (ds >= LAUNCH_START_STR) opDayStrs.push(ds);
+    }
+    const closedDaysForFc = (outletRef: string | null, outletClosedRaw?: string | null) =>
+      outletRef ? parseClosedDays(closedByOutlet.get(outletRef) ?? outletClosedRaw) : scopeClosed;
+    const fcShares: { monthly: number; cd: number[] }[] = [];
+
     const allFixedCosts = await prisma.fixedCost.findMany({
       include: { outlet: true },
       orderBy: { createdAt: "asc" },
@@ -214,7 +241,10 @@ export async function GET(req: Request) {
         if (outletId !== "all" && fc.outlet_id === null) {
           allocatedMonthly = fc.amount / activeOutletsCount;
         }
-        const prorated = Math.round((allocatedMonthly * operationalPeriodDays) / 30);
+        const cd = closedDaysForFc(fc.outlet_id, fc.outlet?.closedDays);
+        const prorated = Math.round(opDayStrs.reduce((sum, ds) => sum + dailyShareForDate(allocatedMonthly, ds, cd), 0));
+        const openDaysFc = getOpenDaysInMonth(curYear, curMonth, cd);
+        fcShares.push({ monthly: allocatedMonthly, cd });
         totalMonthlyFixedCost += allocatedMonthly;
         totalFixedCostProrated += prorated;
 
@@ -225,7 +255,8 @@ export async function GET(req: Request) {
           amountMonthly: allocatedMonthly,
           originalAmount: fc.amount,
           amountProrated: prorated,
-          dailyAmount: Math.round(allocatedMonthly / 30),
+          dailyAmount: openDaysFc > 0 ? Math.round(allocatedMonthly / openDaysFc) : 0,
+          openDaysThisMonth: openDaysFc,
           notes: fc.notes,
           outletId: fc.outlet_id,
           outletName: fc.outlet?.name || "Semua Kedai (Konsolidasi Pusat)",
@@ -284,8 +315,10 @@ export async function GET(req: Request) {
       }
     >();
 
+    const hppByDay = new Map<string, number>();
     for (const tx of transactions) {
       totalRevenue += tx.total_amount;
+      const txWibDay = wibDateStr(new Date(tx.created_at));
 
       if (tx.payment_method === "QRIS") {
         qrisRevenue += tx.total_amount;
@@ -361,6 +394,7 @@ export async function GET(req: Request) {
 
         const totalItemHPP = itemUnitHPP * itemQty;
         totalHPP += totalItemHPP;
+        hppByDay.set(txWibDay, (hppByDay.get(txWibDay) || 0) + totalItemHPP);
         if (isFree && !isTopping) {
           freeCupsHPP += totalItemHPP;
         }
@@ -608,8 +642,16 @@ export async function GET(req: Request) {
     const qrisRevenueAllTime = aggQrisAllTime._sum.total_amount || 0;
     const brankasPusat = centralVaultRow?.cash_balance || 0;
     const kasLaciKedai = openOutlets.reduce((s, o) => s + (o.initial_cash || 0), 0);
+    // Biaya yang dibayar dari bank (kategori [BANK] ...) mengurangi saldo bank, bukan kas di laci
+    const bankExpenses = await prisma.expense.findMany({
+      where: {
+        category: { startsWith: "[BANK]" },
+      },
+      select: { amount: true },
+    });
+    const totalBankExpenses = bankExpenses.reduce((acc, curr) => acc + (curr.amount || 0), 0);
     // Day-by-day QRIS masuk ke rekening bank payment terpisah (tidak bercampur dengan rekening Modal Usaha)
-    const kasDiBank = qrisRevenueAllTime;
+    const kasDiBank = Math.max(0, qrisRevenueAllTime - totalBankExpenses);
     const kasDiPetiCash = brankasPusat + kasLaciKedai;
     const totalKas = kasDiBank + kasDiPetiCash;
 
@@ -674,16 +716,26 @@ export async function GET(req: Request) {
       label: string;
       revenue: number;
       cogs: number;
+      hpp: number;
       inflow: number;
       outflow: number;
       netCash: number;
       target: number;
       projection: number;
+      isClosed: boolean;
     }[] = [];
 
     // Rata-rata target harian per kedai: Rp 250.000 / hari
-    const dailyTarget = activeOutletsCount * 250000;
-    const dailyFixedCostRate = Math.round(totalMonthlyFixedCost / 30);
+    const fixedCostForDay = (dayStr: string) =>
+      fcShares.reduce((sum, f) => sum + dailyShareForDate(f.monthly, dayStr, f.cd), 0);
+    const targetForDay = (dayStr: string) => {
+      if (scopeOutletRows.length === 0) return activeOutletsCount * 250000;
+      const openCount = scopeOutletRows.filter((o) => !isClosedOn(dayStr, closedByOutlet.get(o.id) || [])).length;
+      return openCount * 250000;
+    };
+    const openDaysThisMonth = getOpenDaysInMonth(curYear, curMonth, scopeClosed);
+    const closedDatesThisMonth = getClosedDatesInMonth(curYear, curMonth, scopeClosed);
+    const dailyFixedCostRate = openDaysThisMonth > 0 ? Math.round(totalMonthlyFixedCost / openDaysThisMonth) : 0;
 
     const toWibDateStr = (dt: Date | string) =>
       new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date(dt));
@@ -709,30 +761,34 @@ export async function GET(req: Request) {
 
       const dayRev = dayTxs.reduce((s, t) => s + t.total_amount, 0);
       const dayExpAmount = dayExps.reduce((s, e) => s + e.amount, 0);
-      const effectiveFixedRate = dayStr >= LAUNCH_START_STR ? dailyFixedCostRate : 0;
-      const dayTotalOutflow = dayExpAmount + effectiveFixedRate;
-      const dayCOGS = Math.round(dayRev * 0.42); // Rata-rata COGS ~42%
-      const dayNet = dayRev - dayTotalOutflow; // Kas Masuk - Total Kas Keluar Riil (Variabel + Tetap)
+      const effectiveFixedRate = dayStr >= LAUNCH_START_STR ? Math.round(fixedCostForDay(dayStr)) : 0;
+      const dayHPP = Math.round(hppByDay.get(dayStr) || 0); // HPP riil dari item terjual hari itu
+      const dayTotalOutflow = dayExpAmount + effectiveFixedRate + dayHPP;
+      const dayCOGS = dayHPP;
+      const dayNet = dayRev - dayTotalOutflow; // Kas Masuk - Total Kas Keluar Riil (Variabel + Tetap + HPP)
 
       // Proyeksi estimasi tren
-      const dayTargetVal = dailyTarget;
-      const dayProj = dayRev > 0 ? Math.round(dayRev * 1.08) : Math.round(dayTargetVal * 0.95);
+      const dayTargetVal = targetForDay(dayStr);
+      const dayIsClosed = dayTargetVal === 0;
+      const dayProj = dayIsClosed ? 0 : dayRev > 0 ? Math.round(dayRev * 1.08) : Math.round(dayTargetVal * 0.95);
 
       timelineData.push({
         date: dayStr,
         label: displayLabel,
         revenue: dayRev,
         cogs: dayCOGS,
+        hpp: dayHPP,
         inflow: dayRev,
         outflow: dayTotalOutflow,
         netCash: dayNet,
         target: dayTargetVal,
         projection: dayProj,
+        isClosed: dayIsClosed,
       });
     }
 
     // 9. Target & Gap Calculation
-    const targetTotal = dailyTarget * operationalPeriodDays;
+    const targetTotal = opDayStrs.reduce((sum, ds) => sum + targetForDay(ds), 0);
     const gapVsTargetPercent =
       targetTotal > 0 ? (((totalRevenue - targetTotal) / targetTotal) * 100).toFixed(1) : "0.0";
     const isAboveTarget = Number(gapVsTargetPercent) >= 0;
@@ -859,13 +915,18 @@ export async function GET(req: Request) {
         deficitRisk: totalRevenue >= totalAllExpenses ? "Rendah" : "Perhatian",
         avgTicket: transactions.length > 0 ? Math.round(totalRevenue / transactions.length) : 0,
         periodDays,
+        openDaysThisMonth,
+        closedDatesThisMonth,
       },
       fixedCosts: allFixedCosts.map((fc) => ({
         id: fc.id,
         name: fc.name,
         category: fc.category,
         amount: fc.amount,
-        dailyAmount: Math.round(fc.amount / 30),
+        dailyAmount: (() => {
+          const od = getOpenDaysInMonth(curYear, curMonth, closedDaysForFc(fc.outlet_id, fc.outlet?.closedDays));
+          return od > 0 ? Math.round(fc.amount / od) : 0;
+        })(),
         notes: fc.notes,
         is_active: fc.is_active,
         outlet_id: fc.outlet_id,
@@ -875,16 +936,17 @@ export async function GET(req: Request) {
       fixedCostBreakdown: activeFixedCostsBreakdown,
       cashFlow: {
         totalInflow: totalRevenue,
-        totalOutflow: totalAllExpenses,
+        totalOutflow: totalAllExpenses + Math.round(totalHPP), // sudah termasuk HPP agar sama dengan tabel harian
         variableOutflow: totalVariableExpenses,
         fixedOutflow: totalFixedExpenses,
-        netCashFlow: totalRevenue - totalAllExpenses,
+        hppOutflow: Math.round(totalHPP),
+        netCashFlow: totalRevenue - totalAllExpenses - Math.round(totalHPP),
         cashOnHand: cashRevenue,
         cashInBank: qrisRevenue,
         closingLiquidity: cashRevenue + qrisRevenue,
         burnRateDaily:
           operationalPeriodDays > 0
-            ? Math.round(totalVariableExpenses / operationalPeriodDays + dailyFixedCostRate)
+            ? Math.round((totalVariableExpenses + totalHPP) / operationalPeriodDays + dailyFixedCostRate)
             : 0,
         categories: expenseCategories,
       },
