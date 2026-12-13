@@ -1,5 +1,6 @@
 import { escapeHtml, sendMessage } from "@/lib/telegram";
 import { AGENT_CONFIG } from "./config";
+import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
 import { logAgentEvent } from "./memory";
 import { createDraftPurchaseOrder } from "./po-planner";
 
@@ -109,7 +110,8 @@ export async function sendMorningBriefing(): Promise<void> {
 
     for (const outlet of outlets) {
       lines.push(``);
-      lines.push(`🏪 <b>${escapeHtml(outlet.name)} (${escapeHtml(outlet.code)}):</b>`);
+      const closedPrefix = isClosedOn(new Date(), parseClosedDays(outlet.closedDays)) ? "(Libur hari ini) " : "";
+      lines.push(`🏪 ${closedPrefix}<b>${escapeHtml(outlet.name)} (${escapeHtml(outlet.code)}):</b>`);
       const lowItems: string[] = [];
 
       for (const s of outlet.stocks) {

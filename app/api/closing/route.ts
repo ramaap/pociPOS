@@ -64,7 +64,7 @@ export async function POST(req: Request) {
       where: {
         outlet_id,
         raw_material: {
-          name: { in: ["Cup Reguler", "Cup Jumbo", "Liquid Tea Premix", "Kantong Teh", "Gula Cair"] },
+          name: { in: ["Cup Reguler", "Cup Jumbo", "Liquid Tea Premix", "Kantong Teh", "Teh Jasmine Jumbo", "Gula Cair"] },
         },
       },
       include: { raw_material: true },
@@ -72,7 +72,7 @@ export async function POST(req: Request) {
 
     const cupRegStock = boothStocks.find((s) => s.raw_material.name === "Cup Reguler");
     const cupJumboStock = boothStocks.find((s) => s.raw_material.name === "Cup Jumbo");
-    const liquidStock = boothStocks.find((s) => s.raw_material.name === "Kantong Teh" || s.raw_material.name === "Liquid Tea Premix");
+    const liquidStock = boothStocks.find((s) => s.raw_material.name === "Kantong Teh" || s.raw_material.name === "Teh Jasmine Jumbo" || s.raw_material.name === "Liquid Tea Premix");
     const sugarStock = boothStocks.find((s) => s.raw_material.name === "Gula Cair" || s.raw_material.name.toLowerCase().includes("gula cair"));
 
     const systemExpectedCupReg = cupRegStock ? Math.round(cupRegStock.current_stock) : 0;
@@ -101,9 +101,11 @@ export async function POST(req: Request) {
         outlet_id,
         date: { gte: shiftStartTime },
       },
-      select: { amount: true },
+      select: { amount: true, category: true },
     });
-    const totalExpenses = expenses.reduce((acc, curr) => acc + (curr.amount || 0), 0);
+    const totalExpenses = expenses
+      .filter((curr) => !curr.category?.startsWith("[BANK]"))
+      .reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
     const initialCash = targetOutlet?.initial_cash || 0;
     const systemExpectedCash = initialCash + totalCashSales - totalExpenses;
@@ -181,50 +183,21 @@ export async function POST(req: Request) {
       },
     });
 
-    // 6. Sinkronkan Stok Fisik Aktual ke BoothStock Kedai
-    if (cupRegStock) {
-      await prisma.boothStock.update({
-        where: { id: cupRegStock.id },
-        data: { current_stock: Math.round(actual_cup_reg) },
+    // 6. Blind count hanya dicatat ke log rekonsiliasi/audit, tidak menimpa stok bahan baku kedai (Cup, Gula Cair, Sachet Teh)
+
+    // Kosongkan sisa Larutan Premix Jasmine & Vanilla di akhir shift (dibuang untuk batch baru besok)
+    const premixMats = await prisma.rawMaterial.findMany({
+      where: { name: { in: ["Larutan Premix Jasmine", "Larutan Premix Vanilla"] } },
+      select: { id: true },
+    });
+    if (premixMats.length > 0) {
+      await prisma.boothStock.updateMany({
+        where: {
+          outlet_id,
+          raw_material_id: { in: premixMats.map((m) => m.id) },
+        },
+        data: { current_stock: 0 },
       });
-    }
-    if (cupJumboStock) {
-      await prisma.boothStock.update({
-        where: { id: cupJumboStock.id },
-        data: { current_stock: Math.round(actual_cup_jumbo) },
-      });
-    }
-    if (liquidStock) {
-      await prisma.boothStock.update({
-        where: { id: liquidStock.id },
-        data: { current_stock: resolvedLiquidMl },
-      });
-    }
-    if (sugarStock) {
-      await prisma.boothStock.update({
-        where: { id: sugarStock.id },
-        data: { current_stock: sugarMl },
-      });
-    }
-    if (typeof actual_jasmine_sachet === "number") {
-      const jasmineMat = await prisma.rawMaterial.findFirst({ where: { name: { contains: "Teh Jasmine Jumbo" } } });
-      if (jasmineMat) {
-        await prisma.boothStock.upsert({
-          where: { outlet_id_raw_material_id: { outlet_id, raw_material_id: jasmineMat.id } },
-          update: { current_stock: actual_jasmine_sachet },
-          create: { outlet_id, raw_material_id: jasmineMat.id, current_stock: actual_jasmine_sachet },
-        });
-      }
-    }
-    if (typeof actual_vanilla_sachet === "number") {
-      const vanillaMat = await prisma.rawMaterial.findFirst({ where: { name: { contains: "Teh Vanilla Jumbo" } } });
-      if (vanillaMat) {
-        await prisma.boothStock.upsert({
-          where: { outlet_id_raw_material_id: { outlet_id, raw_material_id: vanillaMat.id } },
-          update: { current_stock: actual_vanilla_sachet },
-          create: { outlet_id, raw_material_id: vanillaMat.id, current_stock: actual_vanilla_sachet },
-        });
-      }
     }
 
     // 7. Tandai Shift Kedai Selesai Ditutup (Closed)

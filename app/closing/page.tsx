@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { CheckCircle2, AlertTriangle, ShieldCheck, ArrowLeft, Send, Store, Banknote, Lock, KeyRound, X } from "lucide-react";
 import Link from "next/link";
+import { getPendingTransactions, syncPendingTransactions } from "@/lib/offline-sync";
 
 interface Outlet {
   id: string;
@@ -129,6 +130,33 @@ export default function ShiftClosingPage() {
     ) {
       setErrorMessage("Angka tidak valid. Pastikan semua angka bernilai 0 atau lebih.");
       return;
+    }
+
+    // Guard sinkronisasi offline sebelum tutup shift
+    const pendingTxs = getPendingTransactions();
+    if (pendingTxs.length > 0) {
+      if (!navigator.onLine) {
+        setErrorMessage(
+          `Masih ada ${pendingTxs.length} transaksi offline di perangkat ini yang belum tersinkronisasi ke server. Hubungkan tablet ke internet dan sinkronkan terlebih dahulu sebelum menutup shift.`
+        );
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        const syncRes = await syncPendingTransactions();
+        const stillPending = getPendingTransactions();
+        if (stillPending.length > 0) {
+          setIsSubmitting(false);
+          setErrorMessage(
+            `Gagal mensinkronkan ${stillPending.length} transaksi offline ke server (${syncRes.failedCount} gagal). Pastikan internet stabil dan sinkronkan transaksi di kasir sebelum tutup shift.`
+          );
+          return;
+        }
+      } catch {
+        setIsSubmitting(false);
+        setErrorMessage("Gagal memproses sinkronisasi transaksi offline sebelum tutup shift.");
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -563,7 +591,7 @@ export default function ShiftClosingPage() {
 
       {/* Modal Kunci / Ubah Outlet dengan PIN Admin */}
       {showPinModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">

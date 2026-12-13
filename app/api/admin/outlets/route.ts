@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCentralVault, mutateCentralCash } from "@/lib/centralCash";
+import { parseClosedDays } from "@/lib/closed-days";
 
 export async function GET() {
   try {
@@ -121,7 +122,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { action, id, code, name, address, active_status, target_cups, initial_cash } = body;
+    const { action, id, code, name, address, active_status, target_cups, initial_cash, closed_days } = body;
 
     // 1. TAMBAH KEDAI BARU
     if (action === "create") {
@@ -154,6 +155,7 @@ export async function POST(req: Request) {
           active_status: active_status ?? true,
           target_cups: !isNaN(targetCupsNum) && targetCupsNum > 0 ? targetCupsNum : 100,
           initial_cash: validInitialCash,
+          closedDays: JSON.stringify(parseClosedDays(closed_days)),
         },
       });
 
@@ -230,6 +232,7 @@ export async function POST(req: Request) {
           ...(active_status !== undefined && { active_status: Boolean(active_status) }),
           ...(targetCupsNum !== undefined && !isNaN(targetCupsNum) && targetCupsNum > 0 && { target_cups: targetCupsNum }),
           ...(initialCashNum !== undefined && !isNaN(initialCashNum) && initialCashNum >= 0 && { initial_cash: initialCashNum }),
+          ...(closed_days !== undefined && { closedDays: JSON.stringify(parseClosedDays(closed_days)) }),
         },
       });
 

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
+import { parseClosedDays, wibDateStr, getOpenDaysInMonth, WEEKDAY_LABELS_ID } from "@/lib/closed-days";
 import {
   ShieldAlert,
   ArrowLeft,
@@ -65,6 +66,7 @@ interface Outlet {
   address?: string;
   target_cups?: number;
   initial_cash?: number;
+  closedDays?: string;
   todayCashIn?: number;
   todayExpenseTotal?: number;
   todayCupsSold?: number;
@@ -314,6 +316,17 @@ export default function AdminDashboardPage() {
   const campaignFormDirtyRef = useRef<boolean>(false);
   campaignFormDirtyRef.current = campaignFormDirty;
 
+  const [fruitTebusData, setFruitTebusData] = useState<any>(null);
+  const [fruitTebusForm, setFruitTebusForm] = useState({
+    isActive: true,
+    startAt: "",
+    endAt: "",
+    targetOutletId: "",
+  });
+  const [fruitTebusDirty, setFruitTebusDirty] = useState<boolean>(false);
+  const fruitTebusDirtyRef = useRef<boolean>(false);
+  fruitTebusDirtyRef.current = fruitTebusDirty;
+
   const [vouchersList, setVouchersList] = useState<any[]>([]);
   const [voucherStats, setVoucherStats] = useState({ total: 0, active: 0, redeemed: 0, expired: 0 });
   const [voucherLoading, setVoucherLoading] = useState<boolean>(false);
@@ -468,7 +481,7 @@ export default function AdminDashboardPage() {
   // ================= TAB 3: OUTLET MANAGEMENT STATE =================
   const [outletsList, setOutletsList] = useState<any[]>([]);
   const [isAddOutletOpen, setIsAddOutletOpen] = useState<boolean>(false);
-  const [newOutletForm, setNewOutletForm] = useState({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0 });
+  const [newOutletForm, setNewOutletForm] = useState<{ name: string; code: string; address: string; target_cups: number; initial_cash: number; closed_days: number[] }>({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0, closed_days: [] });
   const [outletLoading, setOutletLoading] = useState<boolean>(false);
   const [outletMessage, setOutletMessage] = useState<string | null>(null);
 
@@ -482,6 +495,7 @@ export default function AdminDashboardPage() {
     active_status: boolean;
     target_cups: number;
     initial_cash: number;
+    closed_days: number[];
   }>({
     id: "",
     name: "",
@@ -490,6 +504,7 @@ export default function AdminDashboardPage() {
     active_status: true,
     target_cups: 100,
     initial_cash: 0,
+    closed_days: [],
   });
   const [editOutletLoading, setEditOutletLoading] = useState<boolean>(false);
   const [editOutletMessage, setEditOutletMessage] = useState<string | null>(null);
@@ -599,17 +614,17 @@ export default function AdminDashboardPage() {
   const getDefaultHppTemplate = (product: any): HppComponentItem[] => {
     const isReg = product.name?.toLowerCase().includes("reguler");
     const pNameLower = product.name?.toLowerCase() || "";
+    const isCoffeeMenu =
+      pNameLower.includes("aren latte") ||
+      pNameLower.includes("coconut latte") ||
+      pNameLower.includes("kopi") ||
+      pNameLower.includes("coffee");
 
     if (isReg) {
       const items: HppComponentItem[] = [
-        { name: "Poci Jasmine Kantong (180ml)", cost: 170 },
-        { name: "Gula Pasir Rose Brand (40ml)", cost: 558 },
+        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (180ml)", cost: 540 }]),
+        { name: "Gula Cair (40ml)", cost: 560 },
         { name: "Cup Es Teh Reguler Poci", cost: 600 },
-        { name: "Sedotan Poci Single Wrap", cost: 93 },
-        { name: "Plastik Seal Kecil", cost: 200 },
-        { name: "Estimasi Air Galon", cost: 71 },
-        { name: "Estimasi Es Batu Kristal", cost: 250 },
-        { name: "Estimasi Kantong Plastik Cup", cost: 50 },
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
@@ -623,14 +638,9 @@ export default function AdminDashboardPage() {
       return items;
     } else {
       const items: HppComponentItem[] = [
-        { name: "Poci Jasmine Kantong Jumbo", cost: 188 },
-        { name: "Gula Pasir Rose Brand (1 kg)", cost: 697 },
+        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (200ml)", cost: 600 }]),
+        { name: "Gula Cair (50ml)", cost: 700 },
         { name: "Cup Es Teh 22 oz Poci", cost: 800 },
-        { name: "Sedotan Poci Single Wrap", cost: 93 },
-        { name: "Plastik Seal Kecil", cost: 200 },
-        { name: "Estimasi Air Galon (8 liter)", cost: 79 },
-        { name: "Estimasi Es Batu Kristal (250 g)", cost: 300 },
-        { name: "Estimasi Kantong Plastik Cup", cost: 50 },
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
@@ -786,12 +796,13 @@ export default function AdminDashboardPage() {
   const [restockOutletId, setRestockOutletId] = useState<string>("");
   const [selectedMaterialId, setSelectedMaterialId] = useState<string>("");
   const [restockQty, setRestockQty] = useState<string>("");
-  const [restockMode, setRestockMode] = useState<"add" | "return" | "central_in" | "central_out" | "central_set">("add");
+  const [restockMode, setRestockMode] = useState<"add" | "return" | "booth_out" | "central_in" | "central_out" | "central_set">("add");
+  const [expandedClosingId, setExpandedClosingId] = useState<string | null>(null);
   const [restockNotes, setRestockNotes] = useState<string>("");
   const [restockMessage, setRestockMessage] = useState<string | null>(null);
 
   const openRestockModal = (
-    mode: "add" | "return" | "central_in" | "central_out" | "central_set" = "add",
+    mode: "add" | "return" | "booth_out" | "central_in" | "central_out" | "central_set" = "add",
     materialId?: string,
     outletId?: string
   ) => {
@@ -816,6 +827,7 @@ export default function AdminDashboardPage() {
   const [singleStockOutlet, setSingleStockOutlet] = useState<{ id: string; name: string } | null>(null);
   const [singleStockMaterial, setSingleStockMaterial] = useState<{ id: string; name: string; unit: string; currentStock: number } | null>(null);
   const [singleStockMode, setSingleStockMode] = useState<"set" | "add" | "return">("set");
+  const [singleStockSkipMaster, setSingleStockSkipMaster] = useState<boolean>(false);
   const [singleStockValue, setSingleStockValue] = useState<string>("0");
   const [singleStockMessage, setSingleStockMessage] = useState<string | null>(null);
   const [singleStockLoading, setSingleStockLoading] = useState<boolean>(false);
@@ -901,6 +913,8 @@ export default function AdminDashboardPage() {
     document.body.removeChild(link);
   };
 
+  const [expenseSource, setExpenseSource] = useState<"cash_kedai" | "bank">("cash_kedai");
+
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!expenseForm.description.trim() || !expenseForm.amount || Number(expenseForm.amount) <= 0) {
@@ -916,7 +930,7 @@ export default function AdminDashboardPage() {
         body: JSON.stringify({
           action: "add_expense",
           outletId: expenseForm.outletId,
-          category: expenseForm.category,
+          category: expenseSource === "bank" ? `[BANK] ${expenseForm.category}` : expenseForm.category,
           description: expenseForm.description,
           amount: Number(expenseForm.amount),
         }),
@@ -925,6 +939,7 @@ export default function AdminDashboardPage() {
       if (res.ok) {
         setIsAddExpenseOpen(false);
         setExpenseForm({ outletId: "all", category: "operasional", description: "", amount: "" });
+        setExpenseSource("cash_kedai");
         loadFinancialReport(financeOutlet, financePeriod);
       } else {
         setExpenseMessage(json.error || "Gagal mencatat pengeluaran");
@@ -1418,12 +1433,8 @@ export default function AdminDashboardPage() {
         setMenuProducts(json.products || []);
         setMenuMaterials(json.rawMaterials || []);
         setMenuTargetOutlet((prev) => {
-          if (prev && json.outlets?.some((o: any) => o.id === prev)) {
-            return prev;
-          }
-          if (menuTargetOutletRef.current && json.outlets?.some((o: any) => o.id === menuTargetOutletRef.current)) {
-            return menuTargetOutletRef.current;
-          }
+          if (prev) return prev;
+          if (menuTargetOutletRef.current) return menuTargetOutletRef.current;
           if (typeof window !== "undefined") {
             const saved = localStorage.getItem("poci_admin_menu_outlet");
             if (saved && json.outlets?.some((o: any) => o.id === saved)) {
@@ -1489,6 +1500,20 @@ export default function AdminDashboardPage() {
             freeProductName: c.free_product_name || "Jasmine Poci Iced Tea (Jumbo)",
           });
           setCampaignFormDirty(false);
+        }
+
+        if (json.fruitTebusPromo) {
+          setFruitTebusData(json.fruitTebusPromo);
+          const fc = json.fruitTebusPromo.campaign;
+          if (fc && (!silent || forceResetForm || !fruitTebusDirtyRef.current)) {
+            setFruitTebusForm({
+              isActive: Boolean(fc.is_active),
+              startAt: formatLocalDT(fc.start_at),
+              endAt: formatLocalDT(fc.end_at),
+              targetOutletId: fc.target_outlet_id || "",
+            });
+            setFruitTebusDirty(false);
+          }
         }
       }
     } catch (e: any) {
@@ -2206,13 +2231,14 @@ export default function AdminDashboardPage() {
           address: newOutletForm.address,
           target_cups: Number(newOutletForm.target_cups) || 100,
           initial_cash: Number(newOutletForm.initial_cash) || 0,
+          closed_days: newOutletForm.closed_days,
         }),
       });
 
       const resJson = await res.json();
       if (res.ok) {
         setOutletMessage("✅ " + resJson.message);
-        setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0 });
+        setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0, closed_days: [] });
         loadOutlets();
         refreshData();
         try {
@@ -2257,6 +2283,31 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const renderClosedDaysPicker = (value: number[], onChange: (next: number[]) => void) => (
+    <div>
+      <label className="text-xs font-bold text-slate-700 block mb-1">Hari Tutup Mingguan</label>
+      <div className="flex flex-wrap gap-1.5">
+        {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+          const checked = value.includes(d);
+          return (
+            <label
+              key={d}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition ${checked ? "bg-amber-50 border-amber-300 text-amber-800" : "bg-slate-50 border-slate-300 text-slate-600"}`}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => onChange(checked ? value.filter((x) => x !== d) : [...value, d].sort((a, b) => a - b))}
+              />
+              <span>{WEEKDAY_LABELS_ID[d]}</span>
+            </label>
+          );
+        })}
+      </div>
+      <p className="text-[10px] text-slate-400 mt-1">Biaya tetap & target tidak dihitung di hari tutup. Kasir tetap bisa buka dengan PIN Owner.</p>
+    </div>
+  );
+
   const handleOpenEditOutlet = (outlet: any) => {
     setEditOutletForm({
       id: outlet.id,
@@ -2266,6 +2317,7 @@ export default function AdminDashboardPage() {
       active_status: outlet.active_status !== false,
       target_cups: outlet.target_cups || 100,
       initial_cash: outlet.initial_cash || 0,
+      closed_days: parseClosedDays(outlet.closedDays),
     });
     setEditOutletMessage(null);
     setIsEditOutletOpen(true);
@@ -2294,6 +2346,7 @@ export default function AdminDashboardPage() {
           active_status: editOutletForm.active_status,
           target_cups: Number(editOutletForm.target_cups) || 100,
           initial_cash: Number(editOutletForm.initial_cash) || 0,
+          closed_days: editOutletForm.closed_days,
         }),
       });
 
@@ -2698,6 +2751,7 @@ export default function AdminDashboardPage() {
       currentStock: stock.current_stock,
     });
     setSingleStockMode("set");
+    setSingleStockSkipMaster(false);
     setSingleStockValue(String(stock.current_stock));
     setSingleStockMessage(null);
     setIsSingleStockOpen(true);
@@ -2726,6 +2780,7 @@ export default function AdminDashboardPage() {
           quantity: val,
           addedQuantity: val,
           mode: singleStockMode,
+          skipMasterSync: singleStockMode === "set" ? singleStockSkipMaster : false,
           pin: sessionStorage.getItem("poci_admin_pin") || pin,
         }),
       });
@@ -2908,7 +2963,7 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    if ((restockMode === "add" || restockMode === "return") && !restockOutletId) {
+    if ((restockMode === "add" || restockMode === "return" || restockMode === "booth_out") && !restockOutletId) {
       setRestockMessage("Pilih kedai tujuan / asal terlebih dahulu.");
       return;
     }
@@ -3651,8 +3706,8 @@ export default function AdminDashboardPage() {
                         -{formatRupiah(financeData?.cashFlow?.totalOutflow ?? financeData?.summary?.totalExpenses ?? 0)}
                       </h3>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-2 font-mono truncate" title="Belanja Es Batu, Gas LPG, Sedotan, dsb">
-                      Belanja Es, Gas, Kresek, dll
+                    <p className="text-[11px] text-slate-500 mt-2 font-mono truncate" title="HPP bahan terjual + belanja Es Batu, Gas LPG, Sedotan, beban tetap">
+                      HPP, belanja, beban tetap
                     </p>
                   </div>
 
@@ -4401,7 +4456,7 @@ export default function AdminDashboardPage() {
                           <span>📦</span> Alokasi Kas Keluar per Kategori Biaya
                         </h4>
                         <p className="text-xs text-slate-500">
-                          Total beban operasional periode ini: {formatRupiah(financeData?.cashFlow?.totalOutflow || 0)}
+                          Total beban operasional periode ini: {formatRupiah((financeData?.cashFlow?.variableOutflow || 0) + (financeData?.cashFlow?.fixedOutflow || 0))}
                         </p>
                       </div>
                       <span className="text-xs font-bold text-rose-600 font-mono">
@@ -4457,7 +4512,8 @@ export default function AdminDashboardPage() {
                                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
                                   <th className="py-2.5 px-3">Tanggal</th>
                                   <th className="py-2.5 px-3 text-right">Kas Masuk (Inflow)</th>
-                                  <th className="py-2.5 px-3 text-right">Kas Keluar (Outflow)</th>
+                                  <th className="py-2.5 px-3 text-right">HPP Bahan Baku</th>
+                                  <th className="py-2.5 px-3 text-right">Kas Keluar (Ops)</th>
                                   <th className="py-2.5 px-3 text-right">Arus Kas Bersih (Net)</th>
                                   <th className="py-2.5 px-3 text-center">Status Arus Kas</th>
                                 </tr>
@@ -4465,7 +4521,7 @@ export default function AdminDashboardPage() {
                               <tbody className="divide-y divide-slate-100 font-mono">
                                 {pagedItems.length === 0 ? (
                                   <tr>
-                                    <td colSpan={5} className="py-8 text-center text-slate-400 font-sans">
+                                    <td colSpan={6} className="py-8 text-center text-slate-400 font-sans">
                                       Belum ada riwayat pergerakan kas di periode ini
                                     </td>
                                   </tr>
@@ -4476,12 +4532,18 @@ export default function AdminDashboardPage() {
                                       <tr key={idx} className="hover:bg-slate-50/70 transition">
                                         <td className="py-2.5 px-3 font-sans font-bold text-slate-800">
                                           {d.label} ({d.date})
+                                          {d.isClosed && (
+                                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-bold">Tutup</span>
+                                          )}
                                         </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-emerald-700">
                                           +{formatRupiah(d.inflow || d.revenue || 0)}
                                         </td>
+                                        <td className="py-2.5 px-3 text-right font-bold text-amber-600">
+                                          {d.hpp > 0 ? `-${formatRupiah(d.hpp)}` : "Rp 0"}
+                                        </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-rose-600">
-                                          {d.outflow > 0 ? `-${formatRupiah(d.outflow)}` : "Rp 0"}
+                                          {(d.outflow || 0) - (d.hpp || 0) > 0 ? `-${formatRupiah((d.outflow || 0) - (d.hpp || 0))}` : "Rp 0"}
                                         </td>
                                         <td
                                           className={`py-2.5 px-3 text-right font-black ${net >= 0 ? "text-emerald-700" : "text-rose-600"
@@ -4492,14 +4554,16 @@ export default function AdminDashboardPage() {
                                         </td>
                                         <td className="py-2.5 px-3 text-center font-sans">
                                           <span
-                                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${net > 0
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${d.isClosed && net === 0
+                                              ? "bg-slate-100 text-slate-500 border border-slate-200"
+                                              : net > 0
                                               ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                               : net === 0
                                                 ? "bg-slate-50 text-slate-500"
                                                 : "bg-rose-50 text-rose-700 border border-rose-200"
                                               }`}
                                           >
-                                            {net > 0 ? "Surplus" : net === 0 ? "Impas (Rp 0)" : "Defisit"}
+                                            {d.isClosed && net === 0 ? "Tutup" : net > 0 ? "Surplus" : net === 0 ? "Impas (Rp 0)" : "Defisit"}
                                           </span>
                                         </td>
                                       </tr>
@@ -4563,6 +4627,16 @@ export default function AdminDashboardPage() {
                             </span>
                           </div>
                         )}
+                        {(financeData?.promoSummary?.totalPromoCost || 0) > 0 && (
+                          <div className="flex items-center justify-between text-[11px] text-purple-800 bg-purple-50/80 px-2.5 py-1 rounded-lg border border-purple-200">
+                            <span className="font-sans flex items-center gap-1.5 font-bold">
+                              <span>🏷️ Total Biaya Diskon Promo ({financeData?.promoSummary?.totalPromoItems || 0} Cup):</span>
+                            </span>
+                            <span className="font-bold font-mono">
+                              {formatRupiah(financeData?.promoSummary?.totalPromoCost || 0)}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Laba Kotor */}
@@ -4576,6 +4650,58 @@ export default function AdminDashboardPage() {
                         <span className="font-black text-base">
                           {formatRupiah(financeData?.summary?.grossProfit || 0)}
                         </span>
+                      </div>
+
+                      {/* Log Promo Laku (mengikuti filter Hari / Week / Month) */}
+                      <div className="p-3 rounded-xl bg-purple-50/40 border border-purple-200 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold font-sans text-purple-900 text-xs">
+                            🏷️ Log Promo Laku ({financeData?.promoSummary?.totalPromoItems || 0} Cup)
+                          </span>
+                          <span className="font-black font-mono text-xs text-purple-800">
+                            Total Biaya Promo: {formatRupiah(financeData?.promoSummary?.totalPromoCost || 0)}
+                          </span>
+                        </div>
+                        {financeData?.promoSummary?.log?.length > 0 ? (
+                          <div className="max-h-56 overflow-y-auto rounded-lg border border-purple-100 bg-white">
+                            <table className="w-full text-[11px] text-left">
+                              <thead className="bg-purple-50 text-purple-900 font-bold sticky top-0">
+                                <tr>
+                                  <th className="px-2.5 py-1.5">Waktu</th>
+                                  <th className="px-2.5 py-1.5">Kedai</th>
+                                  <th className="px-2.5 py-1.5">Produk</th>
+                                  <th className="px-2.5 py-1.5">Jenis</th>
+                                  <th className="px-2.5 py-1.5 text-right">Qty</th>
+                                  <th className="px-2.5 py-1.5 text-right">Harga</th>
+                                  <th className="px-2.5 py-1.5 text-right">Biaya Promo</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {financeData.promoSummary.log.map((p: any) => (
+                                  <tr key={p.id} className="hover:bg-purple-50/30">
+                                    <td className="px-2.5 py-1.5 font-mono text-slate-500">
+                                      {new Date(p.createdAt).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+                                    </td>
+                                    <td className="px-2.5 py-1.5 font-sans text-slate-700">{p.outletName}</td>
+                                    <td className="px-2.5 py-1.5 font-sans font-semibold text-slate-800">{p.productName}</td>
+                                    <td className="px-2.5 py-1.5">
+                                      <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold text-[10px]">{p.promoType}</span>
+                                    </td>
+                                    <td className="px-2.5 py-1.5 text-right font-mono">{p.quantity}</td>
+                                    <td className="px-2.5 py-1.5 text-right font-mono text-slate-600">
+                                      {formatRupiah(p.normalPrice)} → {formatRupiah(p.promoPrice)}
+                                    </td>
+                                    <td className="px-2.5 py-1.5 text-right font-mono font-bold text-purple-700">
+                                      {formatRupiah(p.promoCost)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 font-sans">Belum ada promo laku pada periode ini.</p>
+                        )}
                       </div>
 
                       {/* Beban Operasional Variabel (Harian) */}
@@ -6018,6 +6144,11 @@ export default function AdminDashboardPage() {
                                             🎁 Promo ({t.freeItemCount} cup)
                                           </span>
                                         )}
+                                        {t.hasPromoDiscount && (
+                                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300 shrink-0">
+                                            🏷️ Tebus Murah / Promo ({t.promoDiscountCount} cup)
+                                          </span>
+                                        )}
                                       </div>
                                     </td>
                                     <td className="py-2.5 px-3">
@@ -6206,8 +6337,9 @@ export default function AdminDashboardPage() {
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {[...uniqueMaterials]
                   .filter((mat: any) =>
-                    !centralStockSearch.trim() ||
-                    mat.name.toLowerCase().includes(centralStockSearch.trim().toLowerCase())
+                    !mat.name.toLowerCase().includes("larutan premix") &&
+                    (!centralStockSearch.trim() ||
+                      mat.name.toLowerCase().includes(centralStockSearch.trim().toLowerCase()))
                   )
                   .sort((a: any, b: any) => {
                     if (centralStockSort === "stock_asc") return (a.master_stock || 0) - (b.master_stock || 0);
@@ -6630,7 +6762,7 @@ export default function AdminDashboardPage() {
                             <th className="py-2.5 px-3">Kedai</th>
                             <th className="py-2.5 px-3">Fisik Cup (Reg / Jumbo)</th>
                             <th className="py-2.5 px-3">Sistem (Reg / Jumbo)</th>
-                            <th className="py-2.5 px-3">Kantong Teh (Fisik / Sist)</th>
+                            <th className="py-2.5 px-3">Larutan Premix (Fisik / Sist)</th>
                             <th className="py-2.5 px-3">Sisa Gula Cair (Fisik / Sist)</th>
                             <th className="py-2.5 px-3">Kas di Laci (Fisik / Sist)</th>
                             <th className="py-2.5 px-3">Selisih Cup</th>
@@ -6657,14 +6789,18 @@ export default function AdminDashboardPage() {
                               const isYellow = (c.waste_flag || hasCupSurplus || hasCashSurplus || hasSugarVariance) && !isRed;
                               const isMatched = !isRed && !isYellow && c.discrepancy_cup === 0 && (!c.discrepancy_cash || c.discrepancy_cash === 0) && Math.abs(sugarVariance) <= 50;
 
+                              const isExpanded = expandedClosingId === c.id;
+
                               return (
+                                <React.Fragment key={c.id}>
                                 <tr
-                                  key={c.id}
-                                  className={`font-mono transition ${isRed
-                                    ? "bg-rose-50/80 border-l-4 border-l-rose-500"
+                                  onClick={() => setExpandedClosingId(isExpanded ? null : c.id)}
+                                  title="Klik untuk lihat/tutup detail lengkap Blind Count & Catatan"
+                                  className={`font-mono transition cursor-pointer ${isRed
+                                    ? "bg-rose-50/80 border-l-4 border-l-rose-500 hover:bg-rose-100/70"
                                     : isYellow
-                                      ? "bg-amber-50/70 border-l-4 border-l-amber-500"
-                                      : "hover:bg-slate-50"
+                                      ? "bg-amber-50/70 border-l-4 border-l-amber-500 hover:bg-amber-100/60"
+                                      : "hover:bg-slate-100/70"
                                     }`}
                                 >
                                   <td className="py-2.5 px-3 text-slate-600 text-[11px] whitespace-nowrap">
@@ -6685,11 +6821,11 @@ export default function AdminDashboardPage() {
                                     {c.system_expected_cup_reg} / {c.system_expected_cup_jumbo}
                                   </td>
                                   <td className="py-2.5 px-3">
-                                    <strong>{c.actual_liquid_ml}</strong> kantong{" "}
-                                    <span className="text-slate-400">/ {c.system_expected_liquid_ml} kantong</span>
+                                    <strong>{Math.round(c.actual_liquid_ml ?? 0).toLocaleString("id-ID")}</strong> ml{" "}
+                                    <span className="text-slate-400">/ {Math.round(c.system_expected_liquid_ml ?? 0).toLocaleString("id-ID")} ml</span>
                                     {c.discrepancy_liquid !== undefined && c.discrepancy_liquid !== 0 && (
                                       <span className={`ml-1 text-[10px] font-bold ${c.discrepancy_liquid < 0 ? "text-rose-600" : "text-emerald-600"}`}>
-                                        ({c.discrepancy_liquid > 0 ? `+${c.discrepancy_liquid}` : c.discrepancy_liquid})
+                                        ({c.discrepancy_liquid > 0 ? `+${Math.round(c.discrepancy_liquid)}` : Math.round(c.discrepancy_liquid)} ml)
                                       </span>
                                     )}
                                   </td>
@@ -6755,8 +6891,46 @@ export default function AdminDashboardPage() {
                                         MATCHED
                                       </span>
                                     )}
+                                    <span className="text-[10px] text-slate-400 block text-center font-semibold">
+                                      {isExpanded ? "▲ Tutup Detail" : "▼ Lihat Detail"}
+                                    </span>
                                   </td>
                                 </tr>
+                                {isExpanded && (
+                                  <tr className="bg-slate-50/90 border-b border-slate-200">
+                                    <td colSpan={10} className="p-4">
+                                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-sans">
+                                        <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                                          <div className="font-extrabold text-slate-800 border-b border-slate-100 pb-1">
+                                            📦 Fisik Bahan &amp; Cup
+                                          </div>
+                                          <div>Cup Reguler: <strong>{c.actual_cup_reg}</strong> (Sistem: {c.system_expected_cup_reg})</div>
+                                          <div>Cup Jumbo: <strong>{c.actual_cup_jumbo}</strong> (Sistem: {c.system_expected_cup_jumbo})</div>
+                                          <div>Total Larutan Premix: <strong>{Math.round(c.actual_liquid_ml ?? 0).toLocaleString("id-ID")} ml</strong> (Sistem: {Math.round(c.system_expected_liquid_ml ?? 0).toLocaleString("id-ID")} ml)</div>
+                                          <div>Sisa Gula Cair: <strong>{Math.round(c.actual_sugar_ml ?? 0).toLocaleString("id-ID")} ml</strong> (Sistem: {Math.round(c.system_expected_sugar_ml ?? 0).toLocaleString("id-ID")} ml)</div>
+                                        </div>
+                                        <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                                          <div className="font-extrabold text-slate-800 border-b border-slate-100 pb-1">
+                                            💰 Rekonsiliasi Kas &amp; Selisih
+                                          </div>
+                                          <div>Kas Fisik Laci: <strong>Rp {Math.round(c.actual_cash ?? 0).toLocaleString("id-ID")}</strong></div>
+                                          <div>Kas Sistem: <strong>Rp {Math.round(c.system_expected_cash ?? 0).toLocaleString("id-ID")}</strong></div>
+                                          <div>Selisih Kas: <strong className={(c.discrepancy_cash ?? 0) < 0 ? "text-rose-600" : "text-emerald-700"}>Rp {Math.round(c.discrepancy_cash ?? 0).toLocaleString("id-ID")}</strong></div>
+                                          <div>Potongan Gaji / Hutang: <strong className="text-rose-700">{c.employee_debt > 0 ? formatRupiah(c.employee_debt) : "Rp 0"}</strong></div>
+                                        </div>
+                                        <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                                          <div className="font-extrabold text-slate-800 border-b border-slate-100 pb-1">
+                                            📝 Rincian Varian &amp; Catatan Insiden
+                                          </div>
+                                          <div className="text-slate-700 whitespace-pre-wrap break-words leading-relaxed">
+                                            {c.notes ? c.notes : <span className="text-slate-400 italic">Tidak ada catatan tambahan dari karyawan.</span>}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                                </React.Fragment>
                               );
                             })
                           )}
@@ -6882,7 +7056,7 @@ export default function AdminDashboardPage() {
 
               <button
                 onClick={() => {
-                  setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0 });
+                  setNewOutletForm({ name: "", code: "", address: "", target_cups: 100, initial_cash: 0, closed_days: [] });
                   setOutletMessage(null);
                   setIsAddOutletOpen(true);
                 }}
@@ -6926,6 +7100,24 @@ export default function AdminDashboardPage() {
                         <Target className="w-3.5 h-3.5 text-sky-600" />
                         <span>Target: <strong>{outlet.target_cups || 100} cup / hari</strong></span>
                       </span>
+
+                      {(() => {
+                        const cd = parseClosedDays(outlet.closedDays);
+                        const wibNow = wibDateStr().split("-").map(Number);
+                        const openDays = getOpenDaysInMonth(wibNow[0], wibNow[1], cd);
+                        return (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold">
+                              <span>x {openDays} hari buka = <strong>{(outlet.target_cups || 100) * openDays} cup / bulan</strong></span>
+                            </span>
+                            {cd.length > 0 && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 text-xs font-bold">
+                                <span>Tutup: {cd.map((d) => WEEKDAY_LABELS_ID[d]).join(", ")}</span>
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
 
                       {outlet.todayCupsSold !== undefined && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold">
@@ -7741,6 +7933,143 @@ export default function AdminDashboardPage() {
                   {campaignMessage.text}
                 </div>
               )}
+            </div>
+
+            {/* Panel Kontrol Kampanye Promo: Beli Fruit Tea Tebus Murah Es Teh Jumbo Rp 4.000 */}
+            <div className="bg-gradient-to-br from-amber-50/90 via-white to-orange-50/80 rounded-3xl p-6 shadow-sm border border-amber-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xl">🍹</span>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      Promo Beli Fruit Tea Tebus Murah Es Teh Jumbo (Rp 4.000)
+                    </h3>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border shadow-2xs ${
+                        fruitTebusData?.badgeColor || "bg-slate-100 text-slate-700 border-slate-300"
+                      }`}
+                    >
+                      <span>{fruitTebusData?.isCurrentlyActive ? "Aktif & Berjalan" : fruitTebusData?.statusLabel || "Nonaktif"}</span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Jika di keranjang ada minimal 1 varian <strong>Fruit Tea</strong> (Apple, Blackcurrant, Mango, Orange, Guava, Lychee, Lemon Honey), harga <strong>Jasmine Poci Iced Tea (Jumbo)</strong> otomatis terpotong dari Rp 6.000 menjadi <strong>Rp 4.000</strong>. Jika Fruit Tea dihapus, harga kembali Rp 6.000.
+                  </p>
+                </div>
+
+                {/* Saklar ON / OFF Cepat */}
+                <div className="flex items-center gap-2.5 bg-white px-4 py-2 rounded-2xl border border-amber-200 shadow-xs shrink-0">
+                  <span className="text-xs font-bold text-slate-700">Status Promo:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !fruitTebusForm.isActive;
+                      setFruitTebusForm((p) => ({ ...p, isActive: next }));
+                      handleSavePromoCampaign({
+                        id: "fruit_tebus_jumbo",
+                        is_active: next,
+                        start_at: fruitTebusForm.startAt ? new Date(fruitTebusForm.startAt).toISOString() : null,
+                        end_at: fruitTebusForm.endAt ? new Date(fruitTebusForm.endAt).toISOString() : null,
+                        target_outlet_id: fruitTebusForm.targetOutletId || null,
+                        min_flavored_qty: 1,
+                        free_product_name: "Jasmine Poci Iced Tea (Jumbo)",
+                      });
+                    }}
+                    disabled={campaignLoading}
+                    className={`relative inline-flex h-6 w-12 items-center rounded-full transition-colors cursor-pointer focus:outline-none ${
+                      fruitTebusForm.isActive ? "bg-amber-600" : "bg-slate-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm ${
+                        fruitTebusForm.isActive ? "translate-x-7" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                  <span className={`text-xs font-black ${fruitTebusForm.isActive ? "text-amber-800" : "text-slate-500"}`}>
+                    {fruitTebusForm.isActive ? "AKTIF" : "NONAKTIF"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-amber-100/80">
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
+                  <label className="text-xs font-bold text-slate-700 block">Waktu Mulai Promo</label>
+                  <input
+                    type="datetime-local"
+                    value={fruitTebusForm.startAt}
+                    onChange={(e) => {
+                      setFruitTebusForm((p) => ({ ...p, startAt: e.target.value }));
+                      setFruitTebusDirty(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50/50 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
+                  <label className="text-xs font-bold text-slate-700 block">Batas Waktu Selesai</label>
+                  <input
+                    type="datetime-local"
+                    value={fruitTebusForm.endAt}
+                    onChange={(e) => {
+                      setFruitTebusForm((p) => ({ ...p, endAt: e.target.value }));
+                      setFruitTebusDirty(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50/50 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
+                  <label className="text-xs font-bold text-slate-700 block">Target Cabang Kedai</label>
+                  <select
+                    value={fruitTebusForm.targetOutletId}
+                    onChange={(e) => {
+                      setFruitTebusForm((p) => ({ ...p, targetOutletId: e.target.value }));
+                      setFruitTebusDirty(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50/50 font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="">Semua Kedai (Berlaku Multi-Kedai)</option>
+                    {data?.outlets.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        Hanya {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFruitTebusForm((p) => ({ ...p, endAt: "" }));
+                    setFruitTebusDirty(true);
+                  }}
+                  className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-lg text-xs font-medium cursor-pointer"
+                >
+                  Tanpa Batas Waktu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFruitTebusDirty(false);
+                    handleSavePromoCampaign({
+                      id: "fruit_tebus_jumbo",
+                      is_active: fruitTebusForm.isActive,
+                      start_at: fruitTebusForm.startAt ? new Date(fruitTebusForm.startAt).toISOString() : null,
+                      end_at: fruitTebusForm.endAt ? new Date(fruitTebusForm.endAt).toISOString() : null,
+                      target_outlet_id: fruitTebusForm.targetOutletId || null,
+                      min_flavored_qty: 1,
+                      free_product_name: "Jasmine Poci Iced Tea (Jumbo)",
+                    });
+                  }}
+                  disabled={campaignLoading}
+                  className={`px-4 py-2 text-white rounded-xl font-extrabold text-xs flex items-center gap-2 transition shadow-md cursor-pointer disabled:opacity-50 ${
+                    fruitTebusDirty ? "bg-amber-600 hover:bg-amber-700 ring-2 ring-amber-300" : "bg-slate-900 hover:bg-slate-800"
+                  }`}
+                >
+                  <span>💾 Simpan Promo Fruit Tea Tebus Murah</span>
+                </button>
+              </div>
             </div>
 
             {/* Notification Toast Message */}
@@ -9001,6 +9330,8 @@ export default function AdminDashboardPage() {
                 <p className="text-[10px] text-slate-400 mt-1">Uang kembalian / modal kas awal yang dibawa kasir saat buka kedai. Otomatis masuk perhitungan laci POS.</p>
               </div>
 
+              {renderClosedDaysPicker(newOutletForm.closed_days, (next) => setNewOutletForm({ ...newOutletForm, closed_days: next }))}
+
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
                   Alamat Lengkap
@@ -9127,6 +9458,8 @@ export default function AdminDashboardPage() {
                 </div>
                 <p className="text-[10px] text-slate-400 mt-1">Uang modal kas awal / float laci kasir. Perubahan ini langsung disinkronkan ke kasir POS.</p>
               </div>
+
+              {renderClosedDaysPicker(editOutletForm.closed_days, (next) => setEditOutletForm({ ...editOutletForm, closed_days: next }))}
 
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
@@ -9414,12 +9747,9 @@ export default function AdminDashboardPage() {
                             onClick={() => handleTriggerRestore(item.filename)}
                             disabled={backupLoading}
                             className="px-2.5 py-1 bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-800 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-xs transition disabled:opacity-50"
-                            title="Pulihkan database dari file backup ini"
                           >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Restore</span>
+                            Restore
                           </button>
-
                           <a
                             href={`/api/admin/backup?download=${encodeURIComponent(item.filename)}`}
                             download
@@ -10293,7 +10623,7 @@ export default function AdminDashboardPage() {
                 if (singleStockMode === "set") {
                   nextKedai = inputVal;
                   deltaKedai = inputVal - currentKedai;
-                  nextPusat = currentPusat - deltaKedai; // jika kedai berkurang (-140), pusat bertambah (+140)
+                  nextPusat = singleStockSkipMaster ? currentPusat : currentPusat - deltaKedai;
                 } else if (singleStockMode === "add") {
                   nextKedai = currentKedai + inputVal;
                   deltaKedai = inputVal;
@@ -10307,6 +10637,17 @@ export default function AdminDashboardPage() {
                 const isGram = singleStockMaterial.unit === "gram";
                 const isMl = singleStockMaterial.unit === "ml";
                 const unitStr = singleStockMaterial.unit;
+                const matLower = singleStockMaterial.name.toLowerCase();
+                const isPremix = matLower.includes("larutan premix jasmine") || matLower.includes("larutan premix vanilla");
+                const targetSachetName = matLower.includes("vanilla") ? "Teh Vanilla Jumbo" : "Teh Jasmine Jumbo";
+                const sachetMat = isPremix
+                  ? uniqueMaterials.find((m: any) => m.name.toLowerCase().includes(targetSachetName.toLowerCase()))
+                  : null;
+                const currentSachetPusat = sachetMat?.master_stock || 0;
+                const targetOutletObj = data?.outlets.find((o) => o.id === singleStockOutlet.id);
+                const isShiftClosed = targetOutletObj?.shift_status === "closed";
+                const sachetDelta = isPremix && isShiftClosed && !(singleStockMode === "set" && singleStockSkipMaster) ? Number((deltaKedai / 2000).toFixed(2)) : 0;
+                const nextSachetPusat = Math.max(0, Number((currentSachetPusat - sachetDelta).toFixed(2)));
 
                 const fmtVal = (num: number) => {
                   if (isGram) return `${(num / 1000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} kg (${num.toLocaleString("id-ID")} gr)`;
@@ -10328,20 +10669,51 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
 
-                    <div className="flex justify-between items-center text-slate-700 font-bold pt-1 border-t border-slate-200">
-                      <span>Gudang Pusat (Master Stock):</span>
-                      <span>
-                        {fmtVal(currentPusat)}
-                        {((singleStockMode === "set" && inputVal !== currentKedai) || ((singleStockMode === "add" || singleStockMode === "return") && inputVal > 0)) && (
-                          <span className={`ml-2 font-black ${nextPusat > currentPusat ? "text-emerald-700" : nextPusat < 0 ? "text-rose-600" : "text-amber-700"}`}>
-                            ➔ {fmtVal(nextPusat)} ({nextPusat >= currentPusat ? `+${nextPusat - currentPusat}` : `-${currentPusat - nextPusat}`})
-                          </span>
-                        )}
-                      </span>
-                    </div>
+                    {isPremix ? (
+                      <div className="flex justify-between items-center text-slate-700 font-bold pt-1 border-t border-slate-200">
+                        <span>{targetSachetName} (Stockist):</span>
+                        <span>
+                          {currentSachetPusat} sachet
+                          {sachetDelta !== 0 && (
+                            <span className={`ml-2 font-black ${sachetDelta > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                              ➔ {nextSachetPusat} sachet ({sachetDelta > 0 ? `-${sachetDelta}` : `+${Math.abs(sachetDelta)}`})
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between items-center text-slate-700 font-bold pt-1 border-t border-slate-200">
+                        <span>Gudang Pusat (Master Stock):</span>
+                        <span>
+                          {fmtVal(currentPusat)}
+                          {((singleStockMode === "set" && inputVal !== currentKedai) || ((singleStockMode === "add" || singleStockMode === "return") && inputVal > 0)) && (
+                            <span className={`ml-2 font-black ${nextPusat > currentPusat ? "text-emerald-700" : nextPusat < 0 ? "text-rose-600" : "text-amber-700"}`}>
+                              ➔ {fmtVal(nextPusat)} ({nextPusat >= currentPusat ? `+${nextPusat - currentPusat}` : `-${currentPusat - nextPusat}`})
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    )}
 
                     {/* Penjelasan Logis Visual */}
-                    {singleStockMode === "set" && inputVal !== currentKedai && (
+                    {isPremix && deltaKedai !== 0 && (
+                      <div className={`p-2 rounded-xl text-[11px] font-sans font-bold flex items-center gap-1.5 ${
+                        isShiftClosed
+                          ? "bg-emerald-100/80 text-emerald-950 border border-emerald-300"
+                          : "bg-amber-100/80 text-amber-950 border border-amber-300"
+                      }`}>
+                        <span>{isShiftClosed ? "🍵" : "ℹ️"}</span>
+                        <span>
+                          {isShiftClosed
+                            ? sachetDelta > 0
+                              ? `Toko Tutup: Otomatis potong -${sachetDelta} sachet ${targetSachetName} di Stockist (4 sch = 8.000 ml).`
+                              : `Toko Tutup: Koreksi turun kembalikan +${Math.abs(sachetDelta)} sachet ${targetSachetName} ke Stockist.`
+                            : `Toko Sudah Buka: Hanya koreksi stok kedai, tidak memotong sachet Stockist.`}
+                        </span>
+                      </div>
+                    )}
+
+                    {!isPremix && singleStockMode === "set" && inputVal !== currentKedai && (
                       <div className={`p-2 rounded-xl text-[11px] font-sans font-bold flex items-center gap-1.5 ${deltaKedai < 0
                         ? "bg-amber-100/80 text-amber-950 border border-amber-300"
                         : "bg-emerald-100/80 text-emerald-950 border border-emerald-300"
@@ -10359,6 +10731,19 @@ export default function AdminDashboardPage() {
               })()}
 
               <div>
+                {singleStockMode === "set" && (
+                  <label className="flex items-center gap-2 mb-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer hover:bg-slate-100 transition">
+                    <input
+                      type="checkbox"
+                      checked={singleStockSkipMaster}
+                      onChange={(e) => setSingleStockSkipMaster(e.target.checked)}
+                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                    />
+                    <span className="text-xs font-bold text-slate-700">
+                      Koreksi Lokal Kedai saja (Jangan ubah / kembalikan ke Master Stock Pusat)
+                    </span>
+                  </label>
+                )}
                 <label className="text-xs font-bold text-slate-700 block mb-1">
                   {singleStockMode === "set"
                     ? "Ketik Jumlah Total Stok Fisik Riil di Kedai:"
@@ -10384,11 +10769,14 @@ export default function AdminDashboardPage() {
               {(() => {
                 const isGram = singleStockMaterial.unit === "gram";
                 const isMl = singleStockMaterial.unit === "ml";
+                const isPremixChips = singleStockMaterial.name.toLowerCase().includes("larutan premix");
                 const chips = isGram
                   ? [1000, 2000, 5000, 10000, 15000, 20000]
-                  : isMl
-                    ? [500, 1000, 1600, 3200, 5000]
-                    : [10, 20, 50, 100, 150, 200];
+                  : isPremixChips
+                    ? [2000, 4000, 8000, 12000, 16000]
+                    : isMl
+                      ? [500, 1000, 1600, 3200, 5000]
+                      : [10, 20, 50, 100, 150, 200];
 
                 return (
                   <div className="flex flex-wrap gap-1.5">
@@ -10433,6 +10821,7 @@ export default function AdminDashboardPage() {
                     const unitStr = singleStockMaterial.unit;
 
                     if (singleStockMode === "set") {
+                      if (singleStockSkipMaster) return "Simpan (Koreksi Lokal Kedai Saja)";
                       if (delta < 0) return `Simpan (Kembalikan +${Math.abs(delta)} ${unitStr} ke Pusat)`;
                       if (delta > 0) return `Simpan (Potong -${delta} ${unitStr} dari Pusat)`;
                       return "Simpan (Stok Tetap)";
@@ -10633,6 +11022,16 @@ export default function AdminDashboardPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setRestockMode("booth_out")}
+                className={`py-1.5 px-2 rounded-lg transition text-center ${restockMode === "booth_out"
+                  ? "bg-rose-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
+              >
+                - Kurangi Kedai
+              </button>
+              <button
+                type="button"
                 onClick={() => setRestockMode("central_set")}
                 className={`py-1.5 px-2 rounded-lg transition text-center col-span-2 sm:col-span-1 ${restockMode === "central_set"
                   ? "bg-slate-800 text-white shadow-xs"
@@ -10644,11 +11043,11 @@ export default function AdminDashboardPage() {
             </div>
 
             <form onSubmit={handleRestockSubmit} className="space-y-3.5 my-3">
-              {/* Kedai Dropdown (hanya untuk Kirim dan Retur) */}
-              {(restockMode === "add" || restockMode === "return") && (
+              {/* Kedai Dropdown (untuk Kirim, Retur, dan Kurangi Kedai) */}
+              {(restockMode === "add" || restockMode === "return" || restockMode === "booth_out") && (
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
-                    {restockMode === "add" ? "Kedai Tujuan Penerima:" : "Kedai Asal Retur:"}
+                    {restockMode === "add" ? "Kedai Tujuan Penerima:" : restockMode === "booth_out" ? "Kedai yang Dikurangi:" : "Kedai Asal Retur:"}
                   </label>
                   <select
                     value={restockOutletId}
@@ -10757,6 +11156,8 @@ export default function AdminDashboardPage() {
                 } else if (restockMode === "return") {
                   nextPusat = currentPusat + inputNum;
                   nextKedai = currentKedai - inputNum;
+                } else if (restockMode === "booth_out") {
+                  nextKedai = Math.max(0, currentKedai - inputNum);
                 } else if (restockMode === "central_in") {
                   nextPusat = currentPusat + inputNum;
                 } else if (restockMode === "central_out") {
@@ -10764,6 +11165,15 @@ export default function AdminDashboardPage() {
                 } else if (restockMode === "central_set") {
                   nextPusat = inputNum;
                 }
+
+                const isPremixJasmine = selMat?.name?.toLowerCase().includes("larutan premix jasmine");
+                const isPremixVanilla = selMat?.name?.toLowerCase().includes("larutan premix vanilla");
+                const autoSachetDeduct =
+                  (isPremixJasmine || isPremixVanilla) &&
+                  (restockMode === "central_in" || restockMode === "add") &&
+                  inputNum > 0
+                    ? Number((inputNum / 2000).toFixed(2))
+                    : 0;
 
                 const isGram = selMat?.unit === "gram";
                 const showPreview = restockMode === "central_set" ? restockQty !== "" : inputNum > 0;
@@ -10784,7 +11194,7 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
 
-                    {(restockMode === "add" || restockMode === "return") && (
+                    {(restockMode === "add" || restockMode === "return" || restockMode === "booth_out") && (
                       <div className="flex justify-between items-center text-slate-600 font-bold">
                         <span>Stok di Kedai:</span>
                         <span>
@@ -10797,6 +11207,13 @@ export default function AdminDashboardPage() {
                             </span>
                           )}
                         </span>
+                      </div>
+                    )}
+
+                    {autoSachetDeduct > 0 && (
+                      <div className="mt-1 p-2 bg-amber-50 border border-amber-300 rounded-xl text-[11px] text-amber-900 font-sans font-bold">
+                        🍵 Otomatis potong <strong>-{autoSachetDeduct} sachet</strong>{" "}
+                        {isPremixJasmine ? "Teh Jasmine Jumbo" : "Teh Vanilla Jumbo"} (rumus 4 sch = 8.000 ml).
                       </div>
                     )}
                   </div>
@@ -10945,6 +11362,20 @@ export default function AdminDashboardPage() {
                   <option value="transportasi">Logistik &amp; Transportasi Bahan</option>
                   <option value="utilitas">Listrik, Air &amp; Sewa</option>
                   <option value="lainnya">Biaya Lain-lain</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Sumber Dana Pembayaran:
+                </label>
+                <select
+                  value={expenseSource}
+                  onChange={(e) => setExpenseSource(e.target.value as "cash_kedai" | "bank")}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none"
+                >
+                  <option value="cash_kedai">💵 Cash Kedai (Potong Uang Cash di Kedai)</option>
+                  <option value="bank">🏦 Rekening Bank (Tidak Potong Cash Kedai)</option>
                 </select>
               </div>
 

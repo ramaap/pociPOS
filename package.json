@@ -12,7 +12,8 @@
     "setup": "prisma db push && tsx prisma/seed.ts && next build",
     "backup-db": "tsx scripts/backup-db.ts",
     "restore-db": "tsx scripts/restore-db.ts",
-    "test:kasir": "tsx scripts/test-kasir.ts"
+    "test:kasir": "tsx scripts/test-kasir.ts",
+    "test:closed-days": "tsx scripts/test-closed-days.ts"
   },
   "keywords": [],
   "type": "module",

@@ -18,6 +18,7 @@ model Outlet {
   last_closed_at DateTime?
   target_cups    Int             @default(100) // Target penjualan cup per hari (diatur oleh Admin)
   initial_cash   Float           @default(0) // Uang cash yang dibawa (modal kas awal kedai)
+  closedDays     String          @default("[]") // JSON array hari tutup mingguan (0=Minggu..6=Sabtu)
   stocks         BoothStock[]
   transactions   Transaction[]
   shiftClosings  ShiftClosing[]

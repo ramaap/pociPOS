@@ -31,28 +31,34 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   return mismatch === 0;
 }
 
+function unauthorizedResponse(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith("/api/")) {
+    return NextResponse.json(
+      { error: "Sesi akses gerbang habis. Silakan verifikasi ulang di halaman Gate." },
+      { status: 401 }
+    );
+  }
+  const url = request.nextUrl.clone();
+  url.pathname = "/gate";
+  return NextResponse.redirect(url);
+}
+
 export async function middleware(request: NextRequest) {
   const gateToken = request.cookies.get("gate_token")?.value;
   const gateSecret = process.env.GATE_SECRET || "tehpoci2024";
   const signKey = process.env.GATE_SIGN_KEY || "c8f4a1b9e2d7e5f3a6b8c1d4e7f9a2b5";
 
   if (!gateToken) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/gate";
-    return NextResponse.redirect(url);
+    return unauthorizedResponse(request);
   }
 
   try {
     const expectedToken = await computeExpectedToken(gateSecret, signKey);
     if (!timingSafeEqualStr(gateToken, expectedToken)) {
-      const url = request.nextUrl.clone();
-      url.pathname = "/gate";
-      return NextResponse.redirect(url);
+      return unauthorizedResponse(request);
     }
   } catch {
-    const url = request.nextUrl.clone();
-    url.pathname = "/gate";
-    return NextResponse.redirect(url);
+    return unauthorizedResponse(request);
   }
 
   return NextResponse.next();

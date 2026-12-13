@@ -86,6 +86,28 @@ export async function POST(req: Request) {
       },
     });
 
+    // Tambah stok Larutan Premix Jasmine / Vanilla di BoothStock kedai (+brewMl ml)
+    const premixTargetName = normalizedType === "vanilla" ? "Larutan Premix Vanilla" : "Larutan Premix Jasmine";
+    const premixMat = await prisma.rawMaterial.findFirst({
+      where: { name: premixTargetName },
+    });
+    if (premixMat) {
+      await prisma.boothStock.upsert({
+        where: {
+          outlet_id_raw_material_id: {
+            outlet_id: outlet.id,
+            raw_material_id: premixMat.id,
+          },
+        },
+        update: { current_stock: { increment: brewMl } },
+        create: {
+          outlet_id: outlet.id,
+          raw_material_id: premixMat.id,
+          current_stock: brewMl,
+        },
+      });
+    }
+
     await prisma.stockTransferLog.create({
       data: {
         raw_material_id: teaMat.id,

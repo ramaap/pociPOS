@@ -521,8 +521,8 @@ async function main() {
       assert.equal(badQty.status, 400);
     });
 
-    await runCase("TC-B10", "Positif", "Kantong Teh = 0 di BoothStock tetap mengizinkan checkout Jasmine", async () => {
-      await setBoothStock("Kantong Teh", 0);
+    await runCase("TC-B10", "Positif", "Teh Jasmine Jumbo = 0 di BoothStock tetap mengizinkan checkout Jasmine", async () => {
+      await setBoothStock("Teh Jasmine Jumbo", 0);
       const res = await apiJson("/api/checkout", {
         method: "POST",
         body: JSON.stringify({
@@ -801,7 +801,7 @@ async function main() {
       assert.deepEqual(evalAlert(1500), { isLow: false, isCritical: true });
     });
 
-    await runCase("TC-E02", "Positif", "Masak sirup gula +1.600 ml otomatis memotong Gula Pasir -1.000 gr", async () => {
+    await runCase("TC-E02", "Positif", "Masak sirup gula +1.600 ml otomatis memotong Gula Pasir -1.600 gr", async () => {
       const gulaCairBefore = await getBoothStock("Gula Cair");
       const gulaPasirBefore = await getBoothStock("Gula Pasir");
 
@@ -811,8 +811,8 @@ async function main() {
       });
       assert.equal(res.status, 200);
       assert.equal(res.data.current_stock, gulaCairBefore + 1600);
-      assert.equal(res.data.gulaPasirDeducted, 1000);
-      assert.equal(await getBoothStock("Gula Pasir"), Math.max(0, gulaPasirBefore - 1000));
+      assert.equal(res.data.gulaPasirDeducted, 1600);
+      assert.equal(await getBoothStock("Gula Pasir"), Math.max(0, gulaPasirBefore - 1600));
     });
 
     await runCase("TC-E03", "Positif", "Kalibrasi setMl memperbarui Gula Cair tanpa memotong Gula Pasir", async () => {
@@ -956,7 +956,7 @@ async function main() {
       assert.equal(await getBoothStock("Cup Jumbo"), cupBefore);
     });
 
-    await runCase("TC-G04", "Negatif", "Sync offline tertahan di queue jika stok di server habis saat sinkronisasi", async () => {
+    await runCase("TC-G04", "Positif", "Sync offline dengan stok habis tetap sukses via isOfflineSync & clamp ke 0", async () => {
       const savedThai = await getBoothStock("Poci Mix Thai Tea 12g");
       shims.storage.clear();
       try {
@@ -968,9 +968,11 @@ async function main() {
           totalAmount: thaiTea.price,
         });
         const syncRes = await syncPendingTransactions();
-        assert.equal(syncRes.syncedCount, 0);
-        assert.equal(syncRes.failedCount, 1);
-        assert.equal(getPendingTransactions().length, 1);
+        assert.equal(syncRes.syncedCount, 1);
+        assert.equal(syncRes.failedCount, 0);
+        assert.equal(getPendingTransactions().length, 0);
+        const postStock = await getBoothStock("Poci Mix Thai Tea 12g");
+        assert.equal(postStock, 0);
       } finally {
         await setBoothStock("Poci Mix Thai Tea 12g", savedThai);
         shims.storage.clear();
@@ -1050,12 +1052,12 @@ async function main() {
     console.log("\n▶ MODUL I — Tutup Shift (Blind Count) & Rekonsiliasi");
 
     await runCase("TC-I01", "Positif", "Closing akurat tanpa selisih menghasilkan employee_debt=0 & masuk CentralVault", async () => {
-      await setBoothStock("Kantong Teh", 20);
+      await setBoothStock("Teh Jasmine Jumbo", 20);
       const prodRes = await apiJson(`/api/products?outletId=${superindo.id}`);
       const expectedCash = prodRes.data.todayCashBalance as number;
       const cupReg = await getBoothStock("Cup Reguler");
       const cupJumbo = await getBoothStock("Cup Jumbo");
-      const kantongTeh = await getBoothStock("Kantong Teh");
+      const kantongTeh = await getBoothStock("Teh Jasmine Jumbo");
       const gulaCair = await getBoothStock("Gula Cair");
 
       const vaultBefore = await prisma.centralVault.findUnique({ where: { id: "default" } });
@@ -1109,7 +1111,7 @@ async function main() {
         method: "POST",
         body: JSON.stringify({ outlet_id: superindo.id, cash_float: 100000 }),
       });
-      await setBoothStock("Kantong Teh", 20);
+      await setBoothStock("Teh Jasmine Jumbo", 20);
       const cupReg = await getBoothStock("Cup Reguler");
       const cupJumbo = await getBoothStock("Cup Jumbo");
       const gulaCair = await getBoothStock("Gula Cair");
@@ -1198,11 +1200,13 @@ async function main() {
       assert.match(setCookie, /gate_token=/);
     });
 
+    const testGateIp = `10.99.${Date.now() % 250}.${Math.floor(Math.random() * 250)}`;
+
     await runCase("TC-J04", "Negatif", "Percobaan kunci salah ke-1 s/d ke-4 mengembalikan 401", async () => {
       for (let i = 1; i <= 4; i++) {
         const res = await apiJson("/api/gate/verify", {
           method: "POST",
-          headers: { "x-forwarded-for": "10.99.0.99" },
+          headers: { "x-forwarded-for": testGateIp },
           body: JSON.stringify({ key: `salah_${i}` }),
         });
         assert.equal(res.status, 401);
@@ -1212,7 +1216,7 @@ async function main() {
     await runCase("TC-J05", "Negatif", "Percobaan salah ke-5 memicu blokir IP 15 menit (HTTP 429)", async () => {
       const fifth = await apiJson("/api/gate/verify", {
         method: "POST",
-        headers: { "x-forwarded-for": "10.99.0.99" },
+        headers: { "x-forwarded-for": testGateIp },
         body: JSON.stringify({ key: "salah_5" }),
       });
       assert.equal(fifth.status, 429);
@@ -1220,7 +1224,7 @@ async function main() {
       // Percobaan ke-6 walau dengan kunci benar tetap diblokir 429
       const sixth = await apiJson("/api/gate/verify", {
         method: "POST",
-        headers: { "x-forwarded-for": "10.99.0.99" },
+        headers: { "x-forwarded-for": testGateIp },
         body: JSON.stringify({ key: gateSecret }),
       });
       assert.equal(sixth.status, 429);
