@@ -28,6 +28,7 @@ export interface ReceiptData {
   isOffline?: boolean;
   promoVoucher?: {
     code: string;
+    codes?: string[]; // satu kode per cup bila voucher lebih dari 1
     title: string;
     validUntil: string;
     reason?: string;
@@ -121,7 +122,8 @@ export const generateReceiptText = (data: ReceiptData): string => {
   if (data.promoVoucher) {
     lines.push(doubleLine);
     lines.push("   *** VOUCHER PROMO KEDAI ***  ");
-    lines.push(format58mmLine("KODE", data.promoVoucher.code));
+    const vCodes = data.promoVoucher.codes ?? [data.promoVoucher.code];
+    vCodes.forEach((c, i) => lines.push(format58mmLine(vCodes.length > 1 ? `KODE ${i + 1}` : "KODE", c)));
     lines.push(data.promoVoucher.title.substring(0, 32));
     lines.push(format58mmLine("BERLAKU S/D", data.promoVoucher.validUntil));
     lines.push(line);
@@ -266,7 +268,8 @@ export const generateEscPosBuffer = (data: ReceiptData): Uint8Array => {
     bytes.push(0x1b, 0x45, 0x01); // Bold on
     bytes.push(...encoder.encode("*** VOUCHER PROMO KEDAI ***\n"));
     bytes.push(0x1b, 0x45, 0x00); // Bold off
-    bytes.push(...encoder.encode(`KODE: ${data.promoVoucher.code}\n`));
+    const vCodes = data.promoVoucher.codes ?? [data.promoVoucher.code];
+    vCodes.forEach((c, i) => bytes.push(...encoder.encode(`${vCodes.length > 1 ? `KODE ${i + 1}` : "KODE"}: ${c}\n`)));
     bytes.push(...encoder.encode(`${data.promoVoucher.title}\n`));
     bytes.push(...encoder.encode(`Berlaku s/d: ${data.promoVoucher.validUntil}\n`));
     bytes.push(...encoder.encode("--------------------------------\n"));

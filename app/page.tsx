@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
 import { ProductGrid } from "@/app/components/pos/ProductGrid";
 import { CartPanel } from "@/app/components/pos/CartPanel";
+import { MobileCartDrawer } from "@/app/components/pos/MobileCartDrawer";
 import { StockAlertBanners } from "@/app/components/pos/StockAlertBanners";
 import { PosHeader, PosStatusStrip } from "@/app/components/pos/PosHeader";
 import type { ProductAvailability } from "@/app/components/pos/types";
@@ -172,6 +173,15 @@ const FLAVOR_METAS: Record<string, FlavorMeta> = {
   "Teh Tarik Gula Aren": { baseName: "Teh Tarik Gula Aren", category: "milky", circleBg: "bg-amber-900", badgeBg: "bg-amber-100", badgeText: "text-amber-950", icon: "🧋", imageUrl: "/images/products/teh_tarik_gula_aren.jpg" },
   "Teh Krampul Selasih": { baseName: "Teh Krampul Selasih", category: "fruity", circleBg: "bg-lime-600", badgeBg: "bg-lime-100", badgeText: "text-lime-900", icon: "🍹", imageUrl: "/images/products/teh_krampul_selasih.jpg" },
 };
+
+// Voucher qty N = N kode (1 kode = 1 cup). Kode ke-2 dst diturunkan dari kode dasar agar struk & database selalu sama.
+const VOUCHER_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const deriveVoucherCodes = (base: string, qty: number): string[] =>
+  Array.from({ length: Math.max(1, qty) }, (_, k) => {
+    if (k === 0) return base;
+    const idx = VOUCHER_CODE_CHARS.indexOf(base.slice(-1));
+    return base.slice(0, -1) + VOUCHER_CODE_CHARS[(Math.max(0, idx) + k) % VOUCHER_CODE_CHARS.length];
+  });
 
 export default function PosTerminalPage() {
   const [outlets, setOutlets] = useState<Outlet[]>([]);
@@ -1094,6 +1104,12 @@ export default function PosTerminalPage() {
     }
   };
 
+  // Unduh chunk modal struk & riwayat lebih awal agar ter-cache service worker (tetap bisa dibuka saat offline)
+  useEffect(() => {
+    import("@/app/components/pos/ReceiptPreviewModal");
+    import("@/app/components/pos/LocalHistoryModal");
+  }, []);
+
   // Auto-retry sync setiap 30 detik jika ada transaksi offline yang tertunda
   useEffect(() => {
     const timer = setInterval(() => {
@@ -1270,6 +1286,9 @@ export default function PosTerminalPage() {
   }, [cart]);
 
   // Validasi Stok Ketat Sesuai Kedai
+  // Harus dideklarasikan sebelum checkCanAddProduct: productAvailabilityMap memanggilnya saat render
+  const currentOutletObj = outlets.find((o) => o.id === selectedOutletId) || outlets[0];
+
   const checkCanAddProduct = useCallback((
     product: Product,
     delta: number = 1,
@@ -1400,10 +1419,10 @@ export default function PosTerminalPage() {
     );
   };
 
-  const isEsTehJumbo = (p: Product) => {
+  const isEsTehJumbo = useCallback((p: Product) => {
     const lower = p.name.toLowerCase();
     return lower.includes("jasmine") && lower.includes("jumbo");
-  };
+  }, []);
 
   const isFruitTebusActive =
     fruitTebusPromo?.isCurrentlyActive !== false &&
@@ -1421,13 +1440,13 @@ export default function PosTerminalPage() {
     return cart.find((i) => !i.isPromoFree && i.quantity > 0 && isEsTehJumbo(i.product))?.id ?? null;
   }, [cart, isFruitTebusActive, hasFruitTeaInCart]);
 
-  const getEffectiveItemPrice = (item: { id?: string; product: Product; isPromoFree?: boolean }) => {
+  const getEffectiveItemPrice = useCallback((item: { id?: string; product: Product; isPromoFree?: boolean }) => {
     if (item.isPromoFree) return 0;
     if (tebusDiscountTargetId && item.id === tebusDiscountTargetId && isEsTehJumbo(item.product)) {
       return 4000;
     }
     return item.product.price;
-  };
+  }, [tebusDiscountTargetId, isEsTehJumbo]);
 
   const getItemSubtotal = (item: { id?: string; product: Product; quantity: number; isPromoFree?: boolean }) => {
     if (item.isPromoFree) return 0;
@@ -1939,7 +1958,7 @@ export default function PosTerminalPage() {
   };
 
   // Toggle antara "Sajikan Fisik Sekarang" vs "Cetak Jadi Voucher di Struk" (Opsi C)
-  const togglePromoVoucherMode = (cartId: string) => {
+  const togglePromoVoucherMode = useCallback((cartId: string) => {
     setCart((prev) =>
       prev.map((item) => {
         if (item.id !== cartId) return item;
@@ -1957,7 +1976,7 @@ export default function PosTerminalPage() {
         };
       })
     );
-  };
+  }, []);
 
   // Promo Otomatis: Beli 2 Varian Rasa Gratis 1 Ori Jumbo (Kelipatan Otomatis)
   // Opsi C: Jika stok teh dispenser/gula/cup kurang, otomatis beralih ke mode Voucher Struk (Klaim Nanti)
@@ -2104,9 +2123,14 @@ export default function PosTerminalPage() {
     setIsCheckoutModalOpen(true);
   }, []);
 
+  // Ref ke versi terbaru handleApplyPromoCode agar callback tetap stabil (memo CartPanel & laci mobile tidak pecah)
+  const applyPromoCodeRef = useRef(handleApplyPromoCode);
+  useEffect(() => {
+    applyPromoCodeRef.current = handleApplyPromoCode;
+  });
   const handleApplyPromoClick = useCallback(() => {
-    handleApplyPromoCode();
-  }, [handleApplyPromoCode]);
+    applyPromoCodeRef.current();
+  }, []);
 
   const handleExecuteCheckout = async () => {
     if (isSimulationMode) {
@@ -2144,10 +2168,13 @@ export default function PosTerminalPage() {
 
     // Deteksi jika ada item voucher promo (Opsi C: Kupon Struk)
     const voucherCartItem = cart.find((i) => i.isPromoVoucher);
+    const voucherBaseCode = voucherCartItem?.voucherCode || generateSimpleVoucherCode();
+    const voucherCodes = voucherCartItem ? deriveVoucherCodes(voucherBaseCode, voucherCartItem.quantity) : [];
     const promoVoucherData = voucherCartItem
       ? {
-          code: voucherCartItem.voucherCode || generateSimpleVoucherCode(),
-          title: "Gratis 1 Teh Poci Ori Jumbo",
+          code: voucherCodes[0],
+          codes: voucherCodes,
+          title: voucherCodes.length > 1 ? "Tiap kode = 1 Teh Poci Ori Jumbo" : "Gratis 1 Teh Poci Ori Jumbo",
           validUntil: voucherCartItem.voucherExpiresAt
             ? new Date(voucherCartItem.voucherExpiresAt).toLocaleDateString("id-ID")
             : new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("id-ID"),
@@ -2278,12 +2305,14 @@ export default function PosTerminalPage() {
 
       const issuedVouchers = cart
         .filter((i) => i.isPromoVoucher && i.voucherCode)
-        .map((v) => ({
-          code: v.voucherCode!,
-          productName: v.product.name,
-          expiresAt: v.voucherExpiresAt || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-          notes: `Voucher promo order ${orderNumber}`,
-        }));
+        .flatMap((v) =>
+          deriveVoucherCodes(v.voucherCode!, v.quantity).map((code) => ({
+            code,
+            productName: v.product.name,
+            expiresAt: v.voucherExpiresAt || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+            notes: `Voucher promo order ${orderNumber}`,
+          }))
+        );
 
       // WRITE-AHEAD PERSISTENCE:
       // Simpan langsung ke antrean offline sebelum network call untuk menjamin zero data loss
@@ -2746,7 +2775,41 @@ export default function PosTerminalPage() {
     setIsTimerPaused(false);
   };
 
-  const renderPromoFulfillmentControls = (item: CartItem) => {
+  // Daftar bahan yang membuat bonus promo jadi Voucher Struk (sama dengan syarat di efek promo otomatis)
+  const promoVoucherShortages = useMemo(() => {
+    const promoItem = cart.find((i) => i.isPromoFree && !i.isRedeemedVoucher && i.isPromoVoucher);
+    if (!promoItem) return [] as string[];
+    const qty = promoItem.quantity;
+    const nonPromoItems = cart.filter((i) => !i.isPromoFree || i.isRedeemedVoucher);
+    const out: string[] = [];
+
+    const jasmineMat = getPremixMaterial("jasmine");
+    if (jasmineMat) {
+      const availMl = Math.max(0, Math.max(0, jasmineMat.current_stock) - calculateCartPremixMl(nonPromoItems, "jasmine"));
+      if (availMl < qty * 200) out.push(`Premix Jasmine: sisa ${availMl} ml, butuh ${qty * 200} ml`);
+    }
+
+    let cupUsed = 0;
+    let gulaUsed = 0;
+    for (const item of nonPromoItems) {
+      for (const r of item.product.recipes) {
+        if (r.raw_material.name === "Cup Jumbo") cupUsed += r.quantity * item.quantity;
+        if (r.raw_material.name.toLowerCase().includes("gula")) {
+          const perCup = item.sugarLevel === "tawar" ? 0 : item.sugarLevel === "less" ? 20 : r.quantity;
+          gulaUsed += perCup * item.quantity;
+        }
+      }
+    }
+    const cupMat = rawMaterials.find((m) => m.name === "Cup Jumbo");
+    const gulaMat = rawMaterials.find((m) => m.name.toLowerCase().includes("gula cair") || m.name.toLowerCase() === "gula");
+    const cupAvail = (cupMat?.current_stock || 0) - cupUsed;
+    const gulaAvail = (gulaMat?.current_stock || 0) - gulaUsed;
+    if (gulaAvail < qty * 50) out.push(`Gula Cair: sisa ${Math.max(0, Math.round(gulaAvail))} ml, butuh ${qty * 50} ml`);
+    if (cupAvail < qty) out.push(`Cup Jumbo: sisa ${Math.max(0, Math.round(cupAvail))}, butuh ${qty}`);
+    return out;
+  }, [cart, rawMaterials]);
+
+  const renderPromoFulfillmentControls = useCallback((item: CartItem) => {
     if (!item.isPromoFree) return null;
     if (item.isRedeemedVoucher) {
       return (
@@ -2758,16 +2821,31 @@ export default function PosTerminalPage() {
     }
     if (item.isPromoVoucher) {
       return (
-        <div className="mt-1.5 p-1.5 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 flex items-center justify-between gap-2">
-          <span className="truncate">🎟️ Kode: <strong>{item.voucherCode}</strong> (Struk)</span>
-          <button
-            type="button"
-            onClick={() => togglePromoVoucherMode(item.id)}
-            className="text-emerald-700 font-extrabold underline shrink-0 hover:text-emerald-900 cursor-pointer"
-          >
-            Sajikan Fisik?
-          </button>
-        </div>
+        <>
+          <div className="mt-1.5 p-1.5 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 flex items-center justify-between gap-2">
+            <span className="min-w-0 break-words">
+              🎟️ {item.quantity > 1 ? `${item.quantity} Kode` : "Kode"}:{" "}
+              <strong>{deriveVoucherCodes(item.voucherCode || "", item.quantity).join(", ")}</strong> (Struk)
+            </span>
+            <button
+              type="button"
+              onClick={() => togglePromoVoucherMode(item.id)}
+              className="text-emerald-700 font-extrabold underline shrink-0 hover:text-emerald-900 cursor-pointer"
+            >
+              Sajikan Fisik?
+            </button>
+          </div>
+          {promoVoucherShortages.length > 0 && (
+            <div className="mt-1 p-1.5 bg-rose-50 border border-rose-300 rounded-lg text-[11px] leading-snug text-rose-900">
+              <strong>⚠️ Jadi voucher karena bahan kurang:</strong>
+              <ul className="list-disc pl-4 mt-0.5">
+                {promoVoucherShortages.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
       );
     }
     return (
@@ -2782,7 +2860,7 @@ export default function PosTerminalPage() {
         </button>
       </div>
     );
-  };
+  }, [togglePromoVoucherMode, promoVoucherShortages]);
 
   const formatRupiah = (val: number) => {
     return new Intl.NumberFormat("id-ID", {
@@ -2793,11 +2871,11 @@ export default function PosTerminalPage() {
   };
 
   // Helper untuk menghilangkan label (JUMBO) pada varian rasa di kasir FE
-  const formatProductName = (name: string) => {
+  const formatProductName = useCallback((name: string) => {
     if (!name) return "";
     if (name.toLowerCase().includes("jasmine")) return name;
     return name.replace(/\s*[\(\[]?(jumbo|reguler|regular)[\)\]]?/gi, "").trim();
-  };
+  }, []);
 
   const cupRegMaterial = rawMaterials.find((m) => m.name === "Cup Reguler");
   const cupJumboMaterial = rawMaterials.find((m) => m.name === "Cup Jumbo");
@@ -2863,7 +2941,6 @@ export default function PosTerminalPage() {
   const handleOpenSugarModal = useCallback(() => setIsSugarModalOpen(true), []);
   const isTeaLow = premixAlerts.some((a) => a.isLow);
   const isTeaCritical = premixAlerts.some((a) => a.isCritical);
-  const currentOutletObj = outlets.find((o) => o.id === selectedOutletId) || outlets[0];
   const isShiftClosed = !isSimulationMode && currentOutletObj?.shift_status === "closed";
   const isClosedTodayOutlet = isClosedOn(new Date(), parseClosedDays(currentOutletObj?.closedDays));
   const dailyTargetCups = currentOutletObj?.target_cups || 100;
@@ -2901,6 +2978,7 @@ export default function PosTerminalPage() {
   const handleToggleMobileOperasional = useCallback(() => {
     setIsMobileOperasionalOpen((prev) => !prev);
   }, []);
+  const handleCloseMobileCart = useCallback(() => setIsMobileCartOpen(false), []);
   const handleCloseMobileOperasional = useCallback(() => {
     setIsMobileOperasionalOpen(false);
   }, []);
@@ -3136,394 +3214,30 @@ export default function PosTerminalPage() {
 
       {/* Mobile / Tablet Bottom Sheet Drawer (Hanya Muncul saat Diklik) */}
       {isMobileCartOpen && (
-        <div className="fixed inset-0 z-50 block lg:hidden">
-          {/* Backdrop */}
-          <div
-            onClick={() => setIsMobileCartOpen(false)}
-            className="absolute inset-0 bg-slate-950/75 transition-opacity animate-in fade-in"
-          />
-
-          {/* Drawer Container */}
-          <div className="absolute inset-x-0 bottom-0 bg-white rounded-t-3xl shadow-sm border-t border-slate-200 max-h-[85vh] flex flex-col">
-            {/* Drawer Header */}
-            <div className="p-3.5 sm:p-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2">
-                <ShoppingBag className="w-5 h-5 text-emerald-700" />
-                <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
-                  Pesanan Aktif ({currentOutletObj?.code})
-                </h3>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-mono font-bold">
-                  {totalCupsCount} cup
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                {cart.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={clearCart}
-                    className="text-xs text-rose-600 hover:text-rose-700 font-bold flex items-center gap-1 cursor-pointer mr-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Kosongkan</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setIsMobileCartOpen(false)}
-                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition"
-                >
-                  <ChevronDown className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Drawer Body (Items List) */}
-            <div className="p-3.5 sm:p-4 overflow-y-auto flex-1 space-y-2.5">
-              {cart.length === 0 ? (
-                <div className="py-8 text-center text-slate-400">
-                  <ShoppingBag className="w-10 h-10 mx-auto stroke-1 text-slate-300 mb-1.5" />
-                  <p className="text-sm font-bold text-slate-600">Keranjang masih kosong</p>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Sentuh menu minuman atau masukkan voucher di bawah
-                  </p>
-                </div>
-              ) : (
-                cart.map((item) => {
-                  const b = item.sugarBreakdown || {
-                    normal: item.sugarLevel === "normal" ? item.quantity : 0,
-                    less: item.sugarLevel === "less" ? item.quantity : 0,
-                    tawar: item.sugarLevel === "tawar" ? item.quantity : 0,
-                  };
-                  const isMixed = [b.normal, b.less, b.tawar].filter((v) => v > 0).length > 1;
-                  const showStepper = isMixed || splitSugarItemIds.has(item.id);
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="p-3 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-2"
-                    >
-                      {/* Baris 1: Nama Produk & Stepper Qty */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <h4 className="font-extrabold text-xs sm:text-sm text-slate-900 truncate">
-                              {formatProductName(item.product.name)}
-                            </h4>
-                            {item.isRedeemedVoucher ? (
-                              <span className="px-1.5 py-0.2 rounded text-[8.5px] font-black bg-emerald-700 text-white shrink-0">
-                                🎟️ KLAIM VOUCHER
-                              </span>
-                            ) : item.isPromoVoucher ? (
-                              <span className="px-1.5 py-0.2 rounded text-[8.5px] font-black bg-amber-600 text-white shrink-0">
-                                🎟️ VOUCHER STRUK
-                              </span>
-                            ) : item.isPromoFree ? (
-                              <span className="px-1.5 py-0.2 rounded text-[8.5px] font-black bg-amber-500 text-white shrink-0">
-                                PROMO GRATIS
-                              </span>
-                            ) : null}
-                          </div>
-                          <div className="text-[11px] font-mono mt-0.5">
-                            {item.isPromoFree ? (
-                              <>
-                                <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
-                                <span className="text-emerald-700 font-black">
-                                  {item.isPromoVoucher ? "Rp 0 (VOUCHER)" : item.isRedeemedVoucher ? "Rp 0 (KLAIM)" : "Rp 0 (GRATIS)"}
-                                </span>
-                              </>
-                            ) : getEffectiveItemPrice(item) < item.product.price ? (
-                              item.quantity > 1 ? (
-                                <span className="text-amber-700 font-black">
-                                  1x {formatRupiah(4000)} (TEBUS MURAH) + {item.quantity - 1}x {formatRupiah(item.product.price)}
-                                </span>
-                              ) : (
-                                <>
-                                  <span className="line-through text-slate-400 mr-1 text-[11px]">{formatRupiah(item.product.price)}</span>
-                                  <span className="text-amber-700 font-black">{formatRupiah(getEffectiveItemPrice(item))} (TEBUS MURAH)</span>
-                                </>
-                              )
-                            ) : (
-                              <span className="text-emerald-700 font-semibold">{formatRupiah(item.product.price)}</span>
-                            )}
-                          </div>
-                          {renderPromoFulfillmentControls(item)}
-                        </div>
-
-                        {/* Stepper Jumlah Cup & Tombol Hapus */}
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200">
-                            <button
-                              type="button"
-                              onClick={() => updateQuantity(item.id, -1)}
-                              className="w-6 h-6 rounded flex items-center justify-center bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-600 active:scale-90 transition font-black cursor-pointer shadow-2xs"
-                            >
-                              <Minus className="w-3 h-3 stroke-[2.5]" />
-                            </button>
-                            <span className="w-5 text-center font-mono font-black text-xs text-slate-900">
-                              {item.quantity}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={item.isPromoFree}
-                              onClick={() => updateQuantity(item.id, 1)}
-                              className="w-6 h-6 rounded flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white active:scale-90 transition font-black cursor-pointer shadow-2xs disabled:opacity-40"
-                            >
-                              <Plus className="w-3 h-3 stroke-[2.5]" />
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setCart((prev) => prev.filter((i) => i.id !== item.id))}
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Baris 2: Pemilih Level Gula (termasuk bonus promo fisik) */}
-                      {!item.product.name.includes("Topping") && !item.isPromoVoucher && (
-                        <div className="pt-1.5 border-t border-slate-100">
-                          <div className="flex items-center justify-between text-xs mb-1">
-                            <span className="text-slate-600 font-bold">Porsi Gula:</span>
-                            {showStepper ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSplitSugarItemIds((prev) => {
-                                    const next = new Set(prev);
-                                    next.delete(item.id);
-                                    return next;
-                                  });
-                                  setSingleSugarLevel(item.id, item.sugarLevel || "normal");
-                                }}
-                                className="text-xs text-slate-600 hover:text-slate-800 font-extrabold underline cursor-pointer"
-                              >
-                                Samakan Semua
-                              </button>
-                            ) : item.quantity > 1 ? (
-                              <button
-                                type="button"
-                                onClick={() => setSplitSugarItemIds((prev) => new Set(prev).add(item.id))}
-                                className="text-xs text-emerald-700 hover:text-emerald-900 font-extrabold underline cursor-pointer"
-                              >
-                                + Bagi Porsi?
-                              </button>
-                            ) : null}
-                          </div>
-
-                          {showStepper ? (
-                            /* Multi-Counter Stepper untuk Porsi Campur */
-                            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                              {/* Normal */}
-                              <div className={`flex flex-col items-center justify-between p-1 rounded-lg border transition ${b.normal > 0 ? "bg-white border-emerald-300 shadow-2xs" : "bg-white/60 border-slate-200 opacity-60"}`}>
-                                <span className={`text-[10px] font-black leading-tight ${b.normal > 0 ? "text-emerald-800" : "text-slate-500"}`}>Normal</span>
-                                <span className="text-[8.5px] text-slate-400 font-mono mb-0.5">{item.product.name.toLowerCase().includes("reguler") ? "40ml" : "50ml"}</span>
-                                <div className="flex items-center gap-1 w-full justify-between pt-0.5 border-t border-slate-100">
-                                  <button
-                                    type="button"
-                                    disabled={b.normal === 0}
-                                    onClick={() => updateSugarBreakdown(item.id, "normal", -1)}
-                                    className="w-5 h-5 rounded flex items-center justify-center bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 disabled:opacity-30 transition font-black cursor-pointer"
-                                  >
-                                    <Minus className="w-2.5 h-2.5 stroke-[2.5]" />
-                                  </button>
-                                  <span className={`font-mono font-black text-xs ${b.normal > 0 ? "text-emerald-700" : "text-slate-400"}`}>{b.normal}</span>
-                                  <button
-                                    type="button"
-                                    disabled={b.normal >= item.quantity || (b.less === 0 && b.tawar === 0)}
-                                    onClick={() => updateSugarBreakdown(item.id, "normal", 1)}
-                                    className="w-5 h-5 rounded flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white transition font-black cursor-pointer shadow-2xs disabled:opacity-30 disabled:cursor-not-allowed"
-                                  >
-                                    <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
-                                  </button>
-                                </div>
-                              </div>
-                              {/* Less */}
-                              <div className={`flex flex-col items-center justify-between p-1 rounded-lg border transition ${b.less > 0 ? "bg-white border-amber-300 shadow-2xs" : "bg-white/60 border-slate-200 opacity-60"}`}>
-                                <span className={`text-[10px] font-black leading-tight ${b.less > 0 ? "text-amber-800" : "text-slate-500"}`}>Less</span>
-                                <span className="text-[8.5px] text-slate-400 font-mono mb-0.5">20ml</span>
-                                <div className="flex items-center gap-1 w-full justify-between pt-0.5 border-t border-slate-100">
-                                  <button
-                                    type="button"
-                                    disabled={b.less === 0}
-                                    onClick={() => updateSugarBreakdown(item.id, "less", -1)}
-                                    className="w-5 h-5 rounded flex items-center justify-center bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 disabled:opacity-30 transition font-black cursor-pointer"
-                                  >
-                                    <Minus className="w-2.5 h-2.5 stroke-[2.5]" />
-                                  </button>
-                                  <span className={`font-mono font-black text-xs ${b.less > 0 ? "text-amber-700" : "text-slate-400"}`}>{b.less}</span>
-                                  <button
-                                    type="button"
-                                    disabled={b.less >= item.quantity || (b.normal === 0 && b.tawar === 0)}
-                                    onClick={() => updateSugarBreakdown(item.id, "less", 1)}
-                                    className="w-5 h-5 rounded flex items-center justify-center bg-amber-500 hover:bg-amber-600 text-white transition font-black cursor-pointer shadow-2xs disabled:opacity-30 disabled:cursor-not-allowed"
-                                  >
-                                    <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
-                                  </button>
-                                </div>
-                              </div>
-                              {/* Tawar */}
-                              <div className={`flex flex-col items-center justify-between p-1 rounded-lg border transition ${b.tawar > 0 ? "bg-white border-slate-400 shadow-2xs" : "bg-white/60 border-slate-200 opacity-60"}`}>
-                                <span className={`text-[10px] font-black leading-tight ${b.tawar > 0 ? "text-slate-900" : "text-slate-500"}`}>Tawar</span>
-                                <span className="text-[8.5px] text-slate-400 font-mono mb-0.5">0ml</span>
-                                <div className="flex items-center gap-1 w-full justify-between pt-0.5 border-t border-slate-100">
-                                  <button
-                                    type="button"
-                                    disabled={b.tawar === 0}
-                                    onClick={() => updateSugarBreakdown(item.id, "tawar", -1)}
-                                    className="w-5 h-5 rounded flex items-center justify-center bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 disabled:opacity-30 transition font-black cursor-pointer"
-                                  >
-                                    <Minus className="w-2.5 h-2.5 stroke-[2.5]" />
-                                  </button>
-                                  <span className={`font-mono font-black text-xs ${b.tawar > 0 ? "text-slate-900" : "text-slate-400"}`}>{b.tawar}</span>
-                                  <button
-                                    type="button"
-                                    disabled={b.tawar >= item.quantity || (b.normal === 0 && b.less === 0)}
-                                    onClick={() => updateSugarBreakdown(item.id, "tawar", 1)}
-                                    className="w-5 h-5 rounded flex items-center justify-center bg-slate-700 hover:bg-slate-800 text-white transition font-black cursor-pointer shadow-2xs disabled:opacity-30 disabled:cursor-not-allowed"
-                                  >
-                                    <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            /* Segmented 1-Row Toggle Ringkas */
-                            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                              <button
-                                type="button"
-                                onClick={() => setSingleSugarLevel(item.id, "normal")}
-                                className={`py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
-                                  item.sugarLevel === "normal"
-                                    ? "bg-white text-emerald-800 shadow-2xs border border-emerald-300 font-black"
-                                    : "text-slate-500 hover:text-slate-800"
-                                }`}
-                              >
-                                <span>Normal</span>
-                                <span className="text-[8.5px] opacity-70 font-mono">{item.product.name.toLowerCase().includes("reguler") ? "40ml" : "50ml"}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setSingleSugarLevel(item.id, "less")}
-                                className={`py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
-                                  item.sugarLevel === "less"
-                                    ? "bg-white text-amber-800 shadow-2xs border border-amber-300 font-black"
-                                    : "text-slate-500 hover:text-slate-800"
-                                }`}
-                              >
-                                <span>Less</span>
-                                <span className="text-[8.5px] opacity-70 font-mono">20ml</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setSingleSugarLevel(item.id, "tawar")}
-                                className={`py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
-                                  item.sugarLevel === "tawar"
-                                    ? "bg-white text-slate-900 shadow-2xs border border-slate-400 font-black"
-                                    : "text-slate-500 hover:text-slate-800"
-                                }`}
-                              >
-                                <span>Tawar</span>
-                                <span className="text-[8.5px] opacity-70 font-mono">0ml</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Baris 3: Catatan Khusus */}
-                      {!item.isPromoFree && (
-                        <div className="pt-1">
-                          <input
-                            type="text"
-                            placeholder="Catatan khusus (cth: es sedikit, pisah cup)..."
-                            value={item.notes || ""}
-                            onChange={(e) => updateItemNotes(item.id, e.target.value)}
-                            className="w-full px-2 py-1 text-[10px] bg-slate-50 border border-slate-200 rounded-lg text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Drawer Footer (Promo + Checkout) */}
-            <div className="p-3.5 sm:p-4 border-t border-slate-100 bg-slate-50/80 shrink-0 space-y-2.5">
-              {/* Promo input row */}
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  placeholder="Kode Diskon / Voucher (cth: A7K9P2)"
-                  value={promoCodeInput}
-                  onChange={(e) => setPromoCodeInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleApplyPromoCode();
-                    }
-                  }}
-                  className="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg uppercase font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleApplyPromoCode()}
-                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer shrink-0"
-                >
-                  Terapkan
-                </button>
-              </div>
-              {promoMessage && (
-                <p className={`text-[10px] font-bold ${promoMessage.type === "success" ? "text-emerald-700" : "text-rose-600"}`}>
-                  {promoMessage.text}
-                </p>
-              )}
-
-              {/* Total Tagihan */}
-              <div className="flex justify-between items-center pt-1 border-t border-slate-200">
-                <span className="text-xs text-slate-600 font-semibold">
-                  Total ({totalCupsCount} cup):
-                </span>
-                <span className="text-lg font-black text-emerald-800 font-mono">
-                  {formatRupiah(totalAmount)}
-                </span>
-              </div>
-
-              {/* Tombol Bayar */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={cart.length === 0}
-                  onClick={() => {
-                    setIsMobileCartOpen(false);
-                    setPaymentMethod("Cash");
-                    setCashReceivedInput(formatNumberWithDots(totalAmount));
-                    setIsCheckoutModalOpen(true);
-                  }}
-                  className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-md text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98] cursor-pointer"
-                >
-                  <Banknote className="w-4 h-4 text-emerald-400" />
-                  <span>Bayar Tunai</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={cart.length === 0}
-                  onClick={() => {
-                    setIsMobileCartOpen(false);
-                    setPaymentMethod("QRIS");
-                    setIsCheckoutModalOpen(true);
-                  }}
-                  className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-md text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98] cursor-pointer"
-                >
-                  <QrCode className="w-4 h-4 text-white" />
-                  <span>Bayar QRIS</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <MobileCartDrawer
+          outletCode={currentOutletObj?.code}
+          cart={cart}
+          splitSugarItemIds={splitSugarItemIds}
+          onClose={handleCloseMobileCart}
+          onToggleSplitSugar={handleToggleSplitSugar}
+          onClearCart={clearCart}
+          onUpdateQuantity={updateQuantity}
+          onRemoveItem={removeFromCart}
+          onUpdateSugarBreakdown={updateSugarBreakdown}
+          onSetSingleSugarLevel={setSingleSugarLevel}
+          onUpdateItemNotes={updateItemNotes}
+          formatProductName={formatProductName}
+          getEffectiveItemPrice={getEffectiveItemPrice}
+          renderPromoFulfillmentControls={renderPromoFulfillmentControls}
+          promoCodeInput={promoCodeInput}
+          onPromoCodeInputChange={setPromoCodeInput}
+          onApplyPromoCode={handleApplyPromoClick}
+          promoMessage={promoMessage}
+          totalCupsCount={totalCupsCount}
+          totalAmount={totalAmount}
+          onPayCash={handlePayCash}
+          onPayQris={handlePayQris}
+        />
       )}
 
 
@@ -4332,9 +4046,11 @@ export default function PosTerminalPage() {
             {completedReceipt.promoVoucher && (
               <div style={{ margin: "6px 0", border: "1px dashed #000", padding: "5px 4px", textAlign: "center", lineHeight: "1.35" }}>
                 <div style={{ fontWeight: "bold", fontSize: "10px" }}>*** VOUCHER PROMO KEDAI ***</div>
-                <div style={{ fontSize: "12px", fontWeight: "bold", letterSpacing: "1px", margin: "2px 0" }}>
-                  {completedReceipt.promoVoucher.code}
-                </div>
+                {(completedReceipt.promoVoucher.codes ?? [completedReceipt.promoVoucher.code]).map((c) => (
+                  <div key={c} style={{ fontSize: "12px", fontWeight: "bold", letterSpacing: "1px", margin: "2px 0" }}>
+                    {c}
+                  </div>
+                ))}
                 <div style={{ fontWeight: "bold", fontSize: "10px" }}>{completedReceipt.promoVoucher.title}</div>
                 <div style={{ fontSize: "9px" }}>Berlaku s/d: {completedReceipt.promoVoucher.validUntil}</div>
                 <div style={{ borderTop: "1px dashed #000", margin: "4px 0 3px 0" }}></div>

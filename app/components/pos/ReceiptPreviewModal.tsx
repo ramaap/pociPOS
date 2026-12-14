@@ -186,9 +186,11 @@ export default function ReceiptPreviewModal({
                 <div className="text-[9px] font-black uppercase text-amber-800 tracking-wider">
                   🎟️ VOUCHER KLAIM PROMO KEDAI
                 </div>
-                <div className="font-mono text-sm font-black text-amber-950 tracking-wider">
-                  {completedReceipt.promoVoucher.code}
-                </div>
+                {(completedReceipt.promoVoucher.codes ?? [completedReceipt.promoVoucher.code]).map((c) => (
+                  <div key={c} className="font-mono text-sm font-black text-amber-950 tracking-wider">
+                    {c}
+                  </div>
+                ))}
                 <div className="text-[10px] font-extrabold text-slate-800">
                   {completedReceipt.promoVoucher.title}
                 </div>

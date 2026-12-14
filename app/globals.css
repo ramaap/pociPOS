@@ -34,7 +34,7 @@ body {
 }
 
 /* Mode Ringan POS: matikan transition & animasi dekoratif untuk tablet RAM 2 GB */
-.lite-mode *,
+.lite-mode *:not(.animate-spin),
 .lite-mode *::before,
 .lite-mode *::after {
   transition: none !important;
