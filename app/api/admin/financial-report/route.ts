@@ -9,6 +9,12 @@ import {
   dailyShareForDate,
   intersectClosedDays,
 } from "@/lib/closed-days";
+import { resolveDailyTarget } from "@/lib/finance/targets";
+import { bankAmountOf, isCash, isQrisSide, sumBankReceipts } from "@/lib/finance/payment";
+import { ACTIVE_TX } from "@/lib/sales/tx-filters";
+import { buildRingkasan } from "@/lib/finance/ringkasan";
+import { timelineWindow } from "@/lib/finance/period";
+import { aggregateOnline, onlineCostByDay } from "@/lib/online/report";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -96,6 +102,23 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "lemon honey syrup": 1200,
 };
 
+type HppItem = { product?: { cost_price?: number | null; recipes?: { quantity: number; raw_material?: { name?: string | null } | null }[] } | null };
+// HPP per cup dari Cost Price Master Produk / Resep BOM
+function itemUnitHPP(item: HppItem): number {
+  if (item.product?.cost_price && item.product.cost_price > 0) return item.product.cost_price;
+  if (!item.product?.recipes?.length) return 2500; // Fallback jika resep kosong
+  let hpp = 0;
+  for (const r of item.product.recipes) {
+    const matName = (r.raw_material?.name || "").toLowerCase().trim();
+    const unitCost =
+      MATERIAL_COST_PER_UNIT[matName] ??
+      MATERIAL_COST_PER_UNIT[matName.replace(/\s+/g, " ")] ??
+      1500;
+    hpp += r.quantity * unitCost;
+  }
+  return hpp;
+}
+
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
@@ -152,7 +175,7 @@ export async function GET(req: Request) {
         : Math.min(periodDays, Math.max(1, Math.ceil((now.getTime() - LAUNCH_START_DATE.getTime()) / 86400000)));
 
     // 2. Query Transaksi dengan Filter (mulai efektif 1 Desember 2026)
-    const whereClause: any = {};
+    const whereClause: any = { ...ACTIVE_TX };
     if (outletId && outletId !== "all") {
       whereClause.outlet_id = outletId;
     }
@@ -161,26 +184,32 @@ export async function GET(req: Request) {
       ...(dateFilter?.lte ? { lte: dateFilter.lte } : {}),
     };
 
-    const transactions = await prisma.transaction.findMany({
-      where: whereClause,
-      include: {
-        outlet: true,
-        items: {
-          include: {
-            product: {
-              include: {
-                recipes: {
-                  include: {
-                    raw_material: true,
-                  },
+    const txInclude = {
+      outlet: true,
+      items: {
+        include: {
+          product: {
+            include: {
+              recipes: {
+                include: {
+                  raw_material: true,
                 },
               },
             },
           },
         },
       },
+    } as const;
+    const transactions = await prisma.transaction.findMany({
+      where: whereClause,
+      include: txInclude,
       orderBy: { created_at: "desc" },
     });
+    // Online batal: bukan omzet/cup, hanya waste (HPP + kemasan).
+    const cancelledTxs = await prisma.transaction.findMany({ where: { ...whereClause, status: "cancelled" }, include: txInclude });
+    const channels = aggregateOnline([...transactions, ...cancelledTxs], itemUnitHPP);
+    const onlineCosts = channels.online.cut + channels.wasteOnline.hpp + channels.wasteOnline.packagingCost;
+    const onlineCostDaily = onlineCostByDay([...transactions, ...cancelledTxs], itemUnitHPP, (tx) => wibDateStr(new Date(tx.created_at)));
 
     // 3. Query Pengeluaran / Biaya Operasional Harian (Variable Expenses)
     const expenseWhere: any = {};
@@ -207,8 +236,8 @@ export async function GET(req: Request) {
     // Jadwal hari tutup mingguan per kedai (WIB). Biaya tetap & target hanya dihitung di hari buka.
     const scopeOutletRows =
       outletId && outletId !== "all"
-        ? await prisma.outlet.findMany({ where: { id: outletId }, select: { id: true, closedDays: true } })
-        : await prisma.outlet.findMany({ where: { active_status: true }, select: { id: true, closedDays: true } });
+        ? await prisma.outlet.findMany({ where: { id: outletId }, select: { id: true, closedDays: true, target_revenue_daily: true } })
+        : await prisma.outlet.findMany({ where: { active_status: true }, select: { id: true, closedDays: true, target_revenue_daily: true } });
     const closedByOutlet = new Map<string, number[]>(scopeOutletRows.map((o) => [o.id, parseClosedDays(o.closedDays)]));
     const scopeClosed = intersectClosedDays(Array.from(closedByOutlet.values()));
     const wibToday = wibDateStr(now);
@@ -264,7 +293,7 @@ export async function GET(req: Request) {
         };
       });
 
-    const totalVariableExpenses = totalExpenseAmount;
+    const totalVariableExpenses = totalExpenseAmount + onlineCosts; // + potongan platform & waste online batal
     const totalFixedExpenses = totalFixedCostProrated;
     const totalAllExpenses = totalVariableExpenses + totalFixedExpenses;
 
@@ -319,11 +348,14 @@ export async function GET(req: Request) {
     for (const tx of transactions) {
       totalRevenue += tx.total_amount;
       const txWibDay = wibDateStr(new Date(tx.created_at));
+      const pack = tx.packaging_cost || 0; // kemasan online = HPP tambahan (snapshot)
+      totalHPP += pack;
+      hppByDay.set(txWibDay, (hppByDay.get(txWibDay) || 0) + pack);
 
-      if (tx.payment_method === "QRIS") {
-        qrisRevenue += tx.total_amount;
+      if (isQrisSide(tx.payment_method)) {
+        qrisRevenue += bankAmountOf(tx);
         qrisCount++;
-      } else {
+      } else if (isCash(tx.payment_method)) {
         cashRevenue += tx.total_amount;
         cashCount++;
       }
@@ -375,24 +407,7 @@ export async function GET(req: Request) {
           }
         }
 
-        // Hitung HPP per cup dari Cost Price Master Produk / Resep BOM
-        let itemUnitHPP = 0;
-        if (item.product?.cost_price && item.product.cost_price > 0) {
-          itemUnitHPP = item.product.cost_price;
-        } else if (item.product?.recipes && item.product.recipes.length > 0) {
-          for (const r of item.product.recipes) {
-            const matName = (r.raw_material?.name || "").toLowerCase().trim();
-            const unitCost =
-              MATERIAL_COST_PER_UNIT[matName] ??
-              MATERIAL_COST_PER_UNIT[matName.replace(/\s+/g, " ")] ??
-              1500;
-            itemUnitHPP += r.quantity * unitCost;
-          }
-        } else {
-          itemUnitHPP = 2500; // Fallback jika resep kosong
-        }
-
-        const totalItemHPP = itemUnitHPP * itemQty;
+        const totalItemHPP = itemUnitHPP(item) * itemQty;
         totalHPP += totalItemHPP;
         hppByDay.set(txWibDay, (hppByDay.get(txWibDay) || 0) + totalItemHPP);
         if (isFree && !isTopping) {
@@ -634,12 +649,11 @@ export async function GET(req: Request) {
     const remainingCapitalCash =
       totalInitialCapital - totalCapitalAssets - totalRndExpenses - totalOperationalExpensesAllTime;
 
-    const [aggQrisAllTime, centralVaultRow, openOutlets] = await Promise.all([
-      prisma.transaction.aggregate({ where: { payment_method: "QRIS" }, _sum: { total_amount: true } }),
+    const [qrisRevenueAllTime, centralVaultRow, openOutlets] = await Promise.all([
+      sumBankReceipts(prisma),
       prisma.centralVault.findUnique({ where: { id: "default" } }),
       prisma.outlet.findMany({ where: { active_status: true, shift_status: { not: "closed" } }, select: { initial_cash: true } }),
     ]);
-    const qrisRevenueAllTime = aggQrisAllTime._sum.total_amount || 0;
     const brankasPusat = centralVaultRow?.cash_balance || 0;
     const kasLaciKedai = openOutlets.reduce((s, o) => s + (o.initial_cash || 0), 0);
     // Biaya yang dibayar dari bank (kategori [BANK] ...) mengurangi saldo bank, bukan kas di laci
@@ -710,7 +724,7 @@ export async function GET(req: Request) {
     };
 
     // 8. Daily Timeline Generator untuk Chart Proyeksi & Arus Kas (Grafik seperti di gambar HashMicro)
-    const timelineDays = period === "7d" ? 7 : period === "today" ? 1 : 30;
+    const { days: timelineDays, end: timelineEnd } = timelineWindow(period, periodDays, now, LAUNCH_START_DATE);
     const timelineData: {
       date: string;
       label: string;
@@ -725,13 +739,14 @@ export async function GET(req: Request) {
       isClosed: boolean;
     }[] = [];
 
-    // Rata-rata target harian per kedai: Rp 250.000 / hari
+    // Target harian = jumlah target omzet (Outlet.target_revenue_daily, fallback konstanta) kedai yang buka
     const fixedCostForDay = (dayStr: string) =>
       fcShares.reduce((sum, f) => sum + dailyShareForDate(f.monthly, dayStr, f.cd), 0);
     const targetForDay = (dayStr: string) => {
-      if (scopeOutletRows.length === 0) return activeOutletsCount * 250000;
-      const openCount = scopeOutletRows.filter((o) => !isClosedOn(dayStr, closedByOutlet.get(o.id) || [])).length;
-      return openCount * 250000;
+      if (scopeOutletRows.length === 0) return activeOutletsCount * resolveDailyTarget(null);
+      return scopeOutletRows
+        .filter((o) => !isClosedOn(dayStr, closedByOutlet.get(o.id) || []))
+        .reduce((sum, o) => sum + resolveDailyTarget(o.target_revenue_daily), 0);
     };
     const openDaysThisMonth = getOpenDaysInMonth(curYear, curMonth, scopeClosed);
     const closedDatesThisMonth = getClosedDatesInMonth(curYear, curMonth, scopeClosed);
@@ -741,7 +756,7 @@ export async function GET(req: Request) {
       new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date(dt));
 
     for (let i = timelineDays - 1; i >= 0; i--) {
-      const d = new Date(now);
+      const d = new Date(timelineEnd);
       d.setDate(d.getDate() - i);
       const dayStr = toWibDateStr(d);
       if (dayStr < LAUNCH_START_STR) continue;
@@ -763,7 +778,7 @@ export async function GET(req: Request) {
       const dayExpAmount = dayExps.reduce((s, e) => s + e.amount, 0);
       const effectiveFixedRate = dayStr >= LAUNCH_START_STR ? Math.round(fixedCostForDay(dayStr)) : 0;
       const dayHPP = Math.round(hppByDay.get(dayStr) || 0); // HPP riil dari item terjual hari itu
-      const dayTotalOutflow = dayExpAmount + effectiveFixedRate + dayHPP;
+      const dayTotalOutflow = dayExpAmount + effectiveFixedRate + dayHPP + Math.round(onlineCostDaily.get(dayStr) || 0);
       const dayCOGS = dayHPP;
       const dayNet = dayRev - dayTotalOutflow; // Kas Masuk - Total Kas Keluar Riil (Variabel + Tetap + HPP)
 
@@ -803,6 +818,9 @@ export async function GET(req: Request) {
       operasional: { label: "Operasional Toko", amount: 0, count: 0, color: "bg-amber-500", icon: "🏢" },
       beban_tetap: { label: "Beban Tetap Bulanan", amount: totalFixedCostProrated, count: activeFixedCostsBreakdown.length, color: "bg-indigo-500", icon: "🏢" },
       lainnya: { label: "Biaya Lain-lain", amount: 0, count: 0, color: "bg-slate-500", icon: "📦" },
+      // Baris virtual (tidak di DB): sudah termasuk di totalVariableExpenses.
+      potongan_platform: { label: "Potongan Platform Online", amount: Math.round(channels.online.cut), count: channels.online.orders, color: "bg-rose-500", icon: "📱" },
+      waste_online: { label: "Waste Online Batal", amount: Math.round(channels.wasteOnline.hpp + channels.wasteOnline.packagingCost), count: channels.wasteOnline.orders, color: "bg-red-700", icon: "🗑️" },
     };
 
     for (const exp of operationalExpensesList) {
@@ -830,11 +848,15 @@ export async function GET(req: Request) {
 
     let aiInsightText = `Arus kas mencatat gross margin ${grossMarginPercent}% dan net margin ${netMarginPercent}%. Varian "${topMenu}" memimpin kontribusi penjualan. `;
     if (netProfit < 0) {
-      aiInsightText = `⚠️ Terdeteksi defisit bersih sebesar Rp ${Math.abs(netProfit).toLocaleString("id-ID")} karena beban operasional & beban tetap bulanan (Rp ${totalAllExpenses.toLocaleString("id-ID")}) melampaui laba kotor. Tingkatkan volume penjualan cup harian untuk mencapai break-even.`;
+      aiInsightText = `⚠️ Terdeteksi rugi bersih sebesar Rp ${Math.abs(netProfit).toLocaleString("id-ID")} karena beban operasional & beban tetap bulanan (Rp ${totalAllExpenses.toLocaleString("id-ID")}) melampaui laba kotor. Tingkatkan volume penjualan cup harian untuk mencapai break-even.`;
     } else if (qrisRatio >= 50) {
       aiInsightText += `Penerimaan QRIS (${qrisRatio}%) sangat dominan dan meminimalisir risiko selisih kas fisik di kedai. Cadangan likuiditas aman setelah dialokasikan untuk beban tetap bulanan.`;
     } else {
       aiInsightText += `Penerimaan kas tunai (${100 - qrisRatio}%) cukup tinggi. Pastikan rekonsiliasi setor kas harian di akhir shift selalu sesuai dengan audit closing.`;
+    }
+    const bestPlatform = channels.platforms[0]; // sudah urut net tertinggi
+    if (bestPlatform) {
+      aiInsightText += ` Online ${Math.round((channels.online.revenue / Math.max(1, totalRevenue)) * 100)}% dari omzet; net terbaik ${bestPlatform.name} (Rp ${Math.round(bestPlatform.net).toLocaleString("id-ID")}).`;
     }
 
     const promoLog: Array<{
@@ -854,8 +876,9 @@ export async function GET(req: Request) {
     let totalPromoItems = 0;
     for (const tx of transactions) {
       for (const item of tx.items) {
-        if (item.unit_price < item.product.price) {
-          const promoCost = (item.product.price - item.unit_price) * item.quantity;
+        const normalPrice = item.list_price ?? item.product.price; // online: harga list platform
+        if (item.unit_price < normalPrice) {
+          const promoCost = (normalPrice - item.unit_price) * item.quantity;
           totalPromoCost += promoCost;
           totalPromoItems += item.quantity;
           promoLog.push({
@@ -865,7 +888,7 @@ export async function GET(req: Request) {
             outletName: tx.outlet?.name || "-",
             productName: item.product.name,
             quantity: item.quantity,
-            normalPrice: item.product.price,
+            normalPrice,
             promoPrice: item.unit_price,
             promoCost,
             promoType: item.unit_price === 0 ? "Gratis / Voucher" : "Tebus Murah",
@@ -951,6 +974,20 @@ export async function GET(req: Request) {
         categories: expenseCategories,
       },
       aiInsight: aiInsightText,
+      channels,
+      ringkasan: buildRingkasan({
+        totalRevenue,
+        totalHPP,
+        totalExpenses: totalAllExpenses,
+        totalCups,
+        paidCups,
+        freeCups,
+        nota: transactions.length,
+        targetTotal,
+        openDays: opDayStrs.filter((ds) => targetForDay(ds) > 0).length,
+        cashPosition: { totalKas, kasDiBank, kasDiPetiCash },
+        timeline: timelineData,
+      }),
       timeline: timelineData,
       capitalSummary: {
         totalInitialCapital,

@@ -4,6 +4,9 @@ import {
   RECEIPT_LOGO_RASTER_B64,
   RECEIPT_LOGO_WIDTH_BYTES,
 } from "./receipt-logo";
+import type { PaymentMethod } from "./online/types";
+import { isOnlineReceipt, onlineEscPosBytes, onlineReceiptText } from "./receipt/online-receipt";
+import { getPlatformLogoRaster } from "./online/platform-logo-raster";
 
 export interface ReceiptItem {
   name: string;
@@ -21,7 +24,9 @@ export interface ReceiptData {
   cashierName?: string;
   items: ReceiptItem[];
   totalAmount: number;
-  paymentMethod: "QRIS" | "Cash";
+  paymentMethod: PaymentMethod;
+  // Diisi untuk order online; template struk online = O4
+  online?: { platformCode: string; platformName: string; orderId: string; logoUrl: string | null };
   cashReceived?: number;
   cashChange?: number;
   timestamp: string;
@@ -68,6 +73,7 @@ export const format58mmLine = (left: string, right: string, maxLen = 32): string
 
 // Bangun representasi teks struk thermal rapi
 export const generateReceiptText = (data: ReceiptData): string => {
+  if (isOnlineReceipt(data)) return onlineReceiptText(data);
   const line = "-".repeat(32);
   const doubleLine = "=".repeat(32);
 
@@ -163,6 +169,7 @@ export const generateCashDrawerKickBuffer = (): Uint8Array => {
 
 // Buat bytes ESC/POS untuk dicetak via Bluetooth / RawBT / COM Port
 export const generateEscPosBuffer = (data: ReceiptData): Uint8Array => {
+  if (isOnlineReceipt(data)) return onlineEscPosBytes(data, getPlatformLogoRaster(data.online.platformCode));
   const encoder = new TextEncoder();
   const bytes: number[] = [];
 

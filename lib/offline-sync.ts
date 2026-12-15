@@ -1,4 +1,5 @@
 // Offline-first sync manager for Es Teh Poci Multi-Booth Terminal
+import type { OnlineOrderPayload, PaymentMethod } from "./online/types";
 
 export interface OfflineTransaction {
   offlineId: string;
@@ -13,8 +14,11 @@ export interface OfflineTransaction {
     isPromoVoucher?: boolean;
     voucherCode?: string;
     notes?: string;
+    listPrice?: number;
+    onlinePromoId?: string;
   }[];
-  paymentMethod: "QRIS" | "Cash";
+  paymentMethod: PaymentMethod;
+  online?: OnlineOrderPayload;
   totalAmount: number;
   timestamp: string;
   issuedVouchers?: Array<{
@@ -134,8 +138,11 @@ export const syncPendingTransactions = async (): Promise<{
               voucherCode: i.voucherCode,
               sugarLevel: (i.sugarLevel as any) || "normal",
               notes: i.notes,
+              listPrice: i.listPrice,
+              onlinePromoId: i.onlinePromoId,
             })),
             paymentMethod: item.paymentMethod,
+            online: item.online,
             offlineId: item.offlineId,
             isOfflineSync: true,
             issuedVouchers: item.issuedVouchers,

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_TX } from "@/lib/sales/tx-filters";
+import { bankAmountOf, isCash, isQrisSide } from "@/lib/finance/payment";
 import { getAdminPin } from "@/lib/pin";
 import { getCentralVault } from "@/lib/centralCash";
 
@@ -41,6 +43,7 @@ export async function GET(req: Request) {
             where: {
               unit_price: { gt: 0 },
               transaction: {
+                ...ACTIVE_TX,
                 outlet_id: outlet.id,
                 created_at: { gte: shiftStartTime },
               },
@@ -54,6 +57,7 @@ export async function GET(req: Request) {
             where: {
               unit_price: 0,
               transaction: {
+                ...ACTIVE_TX,
                 outlet_id: outlet.id,
                 created_at: { gte: shiftStartTime },
               },
@@ -64,6 +68,7 @@ export async function GET(req: Request) {
 
           const cashTxs = await prisma.transaction.findMany({
             where: {
+              ...ACTIVE_TX,
               outlet_id: outlet.id,
               created_at: { gte: shiftStartTime },
               payment_method: { in: ["Cash", "cash", "tunai", "Tunai"] },
@@ -138,6 +143,7 @@ export async function GET(req: Request) {
 
     const todayTransactions = await prisma.transaction.findMany({
       where: {
+        ...ACTIVE_TX,
         created_at: { gte: today },
         ...outletFilter,
       },
@@ -152,10 +158,10 @@ export async function GET(req: Request) {
 
     const totalSalesToday = todayTransactions.reduce((sum, tx) => sum + tx.total_amount, 0);
     const qrisSalesToday = todayTransactions
-      .filter((t) => t.payment_method === "QRIS")
-      .reduce((sum, tx) => sum + tx.total_amount, 0);
+      .filter((t) => isQrisSide(t.payment_method))
+      .reduce((sum, tx) => sum + bankAmountOf(tx), 0);
     const cashSalesToday = todayTransactions
-      .filter((t) => t.payment_method === "Cash")
+      .filter((t) => isCash(t.payment_method))
       .reduce((sum, tx) => sum + tx.total_amount, 0);
 
     let totalRegCupsSold = 0;

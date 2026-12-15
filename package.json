@@ -13,6 +13,8 @@
     "backup-db": "tsx scripts/backup-db.ts",
     "restore-db": "tsx scripts/restore-db.ts",
     "test:kasir": "tsx scripts/test-kasir.ts",
+    "test:online-e2e": "tsx scripts/test-online-e2e.ts",
+    "test:tablet": "tsx scripts/tablet-check.ts",
     "test:closed-days": "tsx scripts/test-closed-days.ts"
   },
   "keywords": [],

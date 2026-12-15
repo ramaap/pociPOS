@@ -1,9 +1,38 @@
 import { NextResponse } from "next/server";
+import { CASH_METHODS } from "@/lib/finance/payment";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_TX } from "@/lib/sales/tx-filters";
 import { mutateCentralCash } from "@/lib/centralCash";
+import { buildOnlineCounts, summarizeOnlineCounts } from "@/lib/online/closing";
+
+// Order Online non-batal sejak shift mulai, per platform. Platform aktif tanpa order = 0.
+async function onlineSystemCounts(outletId: string) {
+  const outlet = await prisma.outlet.findUnique({ where: { id: outletId } });
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const since = outlet?.last_opened_at ? new Date(outlet.last_opened_at) : todayStart;
+  const [platforms, grouped] = await Promise.all([
+    prisma.platform.findMany({ orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
+    prisma.transaction.groupBy({
+      by: ["platform_code"],
+      where: { ...ACTIVE_TX, outlet_id: outletId, payment_method: "Online", created_at: { gte: since }, platform_code: { not: null } },
+      _count: { _all: true },
+    }),
+  ]);
+  const count = new Map(grouped.map((g) => [g.platform_code as string, g._count._all]));
+  return platforms
+    .filter((p) => p.is_active || (count.get(p.code) ?? 0) > 0)
+    .map((p) => ({ code: p.code, name: p.name, system: count.get(p.code) ?? 0 }));
+}
 
 export async function GET(req: Request) {
   try {
+    const url = new URL(req.url);
+    if (url.searchParams.get("online") === "1") {
+      const outletId = url.searchParams.get("outletId");
+      if (!outletId) return NextResponse.json({ error: "outletId wajib" }, { status: 400 });
+      return NextResponse.json({ onlineCounts: await onlineSystemCounts(outletId) });
+    }
     const outlets = await prisma.outlet.findMany({
       where: { active_status: true },
       orderBy: { code: "asc" },
@@ -29,6 +58,7 @@ export async function POST(req: Request) {
       actual_sugar_ml = 0,
       actual_cash = 0,
       notes = "",
+      online_counts,
     } = body;
 
     const resolvedLiquidMl =
@@ -88,9 +118,10 @@ export async function POST(req: Request) {
 
     const cashTransactions = await prisma.transaction.findMany({
       where: {
+        ...ACTIVE_TX,
         outlet_id,
         created_at: { gte: shiftStartTime },
-        payment_method: { in: ["Cash", "cash", "tunai", "Tunai"] },
+        payment_method: { in: CASH_METHODS },
       },
       select: { total_amount: true },
     });
@@ -154,7 +185,13 @@ export async function POST(req: Request) {
       typeof actual_vanilla_sachet === "number"
         ? `[Stok Penutupan] Biang Jasmine: ${actual_jasmine_ml ?? 0} ml, Biang Vanilla: ${actual_vanilla_ml ?? 0} ml | Sachet Jasmine Jumbo: ${actual_jasmine_sachet ?? 0}, Sachet Vanilla Jumbo: ${actual_vanilla_sachet ?? 0}`
         : "";
-    const mergedNotes = [notes, extraClosingBreakdown].filter(Boolean).join(" | ") || null;
+    // system dihitung ulang di server; selisih online tidak mengubah theft_flag/denda.
+    const onlineRows = await onlineSystemCounts(outlet_id);
+    const onlineResult = buildOnlineCounts(online_counts, Object.fromEntries(onlineRows.map((r) => [r.code, r.system])));
+    if (!onlineResult.ok) return NextResponse.json({ error: onlineResult.error }, { status: 400 });
+    const onlineCounts = onlineResult.counts;
+    const onlineSummary = summarizeOnlineCounts(onlineCounts, Object.fromEntries(onlineRows.map((r) => [r.code, r.name])));
+    const mergedNotes = [notes, extraClosingBreakdown, onlineSummary].filter(Boolean).join(" | ") || null;
 
     // 6. Simpan Catatan Shift Closing Spesifik Outlet
     const closingRecord = await prisma.shiftClosing.create({
@@ -180,6 +217,7 @@ export async function POST(req: Request) {
         waste_flag: isWasteFlag,
         employee_debt: employeeDebt,
         notes: mergedNotes,
+        online_counts_json: Object.keys(onlineCounts).length ? JSON.stringify(onlineCounts) : null,
       },
     });
 

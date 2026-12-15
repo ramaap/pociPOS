@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
+import { CASH_METHODS } from "@/lib/finance/payment";
+import { getOnlineConfig } from "@/lib/online/config";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_TX } from "@/lib/sales/tx-filters";
 
 export async function GET(req: Request) {
   try {
@@ -105,6 +108,7 @@ export async function GET(req: Request) {
         where: {
           unit_price: { gt: 0 },
           transaction: {
+            ...ACTIVE_TX,
             created_at: { gte: shiftStartTime },
             ...(selectedOutletId && { outlet_id: selectedOutletId }),
           },
@@ -118,8 +122,9 @@ export async function GET(req: Request) {
       // Hitung Pemasukan Uang Cash (Tunai) pada shift aktif
       const todayCashTransactions = await prisma.transaction.findMany({
         where: {
+          ...ACTIVE_TX,
           created_at: { gte: shiftStartTime },
-          payment_method: { in: ["Cash", "cash", "tunai", "Tunai"] },
+          payment_method: { in: CASH_METHODS },
           ...(selectedOutletId && { outlet_id: selectedOutletId }),
         },
         select: {
@@ -218,6 +223,7 @@ export async function GET(req: Request) {
       last_closed_at: selectedOutletObj?.last_closed_at || null,
       promoCampaign: evalCampaign(promoCampaignData),
       fruitTebusPromo: evalCampaign(fruitTebusData),
+      online: await getOnlineConfig(prisma),
     });
   } catch (error) {
     console.error("Failed to fetch products and outlet stock:", error);
