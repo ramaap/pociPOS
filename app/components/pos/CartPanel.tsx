@@ -6,9 +6,8 @@ import {
   Trash2,
   Minus,
   Plus,
-  Banknote,
-  QrCode,
 } from "lucide-react";
+import OrderActionButtons from "./online/OrderActionButtons";
 import { CartItem, Product, formatRupiah } from "./types";
 
 interface CartPanelProps {
@@ -51,8 +50,8 @@ interface CartPanelProps {
   promoMessage: { type: "success" | "error"; text: string } | null;
   totalCupsCount: number;
   totalAmount: number;
-  onPayCash: () => void;
-  onPayQris: () => void;
+  onOnlineOrder: () => void;
+  onPayInStore: () => void;
 }
 
 export const CartPanel = React.memo(function CartPanel({
@@ -81,8 +80,8 @@ export const CartPanel = React.memo(function CartPanel({
   promoMessage,
   totalCupsCount,
   totalAmount,
-  onPayCash,
-  onPayQris,
+  onOnlineOrder,
+  onPayInStore,
 }: CartPanelProps) {
   return (
     <div className="hidden lg:flex lg:col-span-4 flex-col lg:sticky lg:top-20 lg:h-[calc(100vh-6rem)]">
@@ -616,28 +615,7 @@ export const CartPanel = React.memo(function CartPanel({
             </div>
           </div>
 
-          {/* Payment Actions Slot: siap diganti ONLINE ORDER / BAYAR DI KEDAI */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={onPayCash}
-              className="py-2.5 sm:py-3 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-sm disabled:shadow-none flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
-            >
-              <Banknote className="w-4 h-4 text-emerald-400" />
-              <span>Bayar Tunai</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={onPayQris}
-              className="py-2.5 sm:py-3 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-sm disabled:shadow-none flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
-            >
-              <QrCode className="w-4 h-4 text-white" />
-              <span>Bayar QRIS</span>
-            </button>
-          </div>
+          <OrderActionButtons disabled={cart.length === 0} onOnlineOrder={onOnlineOrder} onPayInStore={onPayInStore} />
         </div>
       </div>
     </div>

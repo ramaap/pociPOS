@@ -2,6 +2,8 @@ import { answerCallbackQuery, escapeHtml, sendMessage, sendWithButtons } from "@
 import { AGENT_CONFIG } from "./config";
 import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
 import { askGemini } from "./gemini";
+import { ACTIVE_TX } from "@/lib/sales/tx-filters";
+import { sumBankReceipts } from "@/lib/finance/payment";
 import {
   getBehaviorInstructions,
   getOwnerMemoryContext,
@@ -85,7 +87,7 @@ export async function sendEveningReport(targetWibDateStr?: string): Promise<void
     const [outlets, transactions, closings, materials, behaviorRules] = await Promise.all([
       prisma.outlet.findMany({ where: { active_status: true }, orderBy: { code: "asc" } }),
       prisma.transaction.findMany({
-        where: { created_at: { gte: startUtc, lte: endUtc } },
+        where: { ...ACTIVE_TX, created_at: { gte: startUtc, lte: endUtc } },
         include: { items: true },
       }),
       prisma.shiftClosing.findMany({
@@ -144,7 +146,7 @@ export async function sendEveningReport(targetWibDateStr?: string): Promise<void
       prisma.capitalAsset.aggregate({ _sum: { cost: true } }),
       prisma.rndExpense.aggregate({ _sum: { amount: true } }),
       prisma.expense.aggregate({ _sum: { amount: true } }),
-      prisma.transaction.aggregate({ where: { payment_method: "QRIS" }, _sum: { total_amount: true } }),
+      sumBankReceipts(prisma),
       prisma.centralVault.findUnique({ where: { id: "default" } }),
       prisma.outlet.findMany({ where: { active_status: true, shift_status: { not: "closed" } }, select: { initial_cash: true } }),
     ]);
@@ -153,7 +155,7 @@ export async function sendEveningReport(targetWibDateStr?: string): Promise<void
       (aggAsset._sum.cost || 0) -
       (aggRnd._sum.amount || 0) -
       (aggOpex._sum.amount || 0);
-    const kasDiBank = aggQris._sum.total_amount || 0;
+    const kasDiBank = aggQris;
     const kasDiPetiCash =
       (centralVaultRow?.cash_balance || 0) +
       openOutlets.reduce((s, o) => s + (o.initial_cash || 0), 0);
@@ -241,7 +243,7 @@ export async function handleOwnerMessage(text: string): Promise<void> {
     ] = await Promise.all([
       prisma.outlet.findMany({ where: { active_status: true }, orderBy: { code: "asc" } }),
       prisma.transaction.findMany({
-        where: { created_at: { gte: sevenDaysAgo, lte: todayEnd } },
+        where: { ...ACTIVE_TX, created_at: { gte: sevenDaysAgo, lte: todayEnd } },
         include: { items: { include: { product: { select: { name: true } } } } },
       }),
       prisma.rawMaterial.findMany({ orderBy: { name: "asc" } }),
@@ -256,7 +258,7 @@ export async function handleOwnerMessage(text: string): Promise<void> {
       prisma.capitalAsset.aggregate({ _sum: { cost: true } }),
       prisma.rndExpense.aggregate({ _sum: { amount: true } }),
       prisma.expense.aggregate({ _sum: { amount: true } }),
-      prisma.transaction.aggregate({ where: { payment_method: "QRIS" }, _sum: { total_amount: true } }),
+      sumBankReceipts(prisma),
       prisma.centralVault.findUnique({ where: { id: "default" } }),
       prisma.expense.findMany({
         where: { date: { gte: sevenDaysAgo, lte: todayEnd } },
@@ -270,7 +272,7 @@ export async function handleOwnerMessage(text: string): Promise<void> {
     const totalRnd = aggRnd._sum.amount || 0;
     const totalOpexAllTime = aggOpex._sum.amount || 0;
     const sisaKasModalAwal = totalModalDisetor - totalCapex - totalRnd - totalOpexAllTime;
-    const kasDiBank = aggQris._sum.total_amount || 0;
+    const kasDiBank = aggQris;
     const kasDiPetiCash =
       (centralVaultRow?.cash_balance || 0) +
       outlets.filter((o) => o.shift_status !== "closed").reduce((s, o) => s + (o.initial_cash || 0), 0);

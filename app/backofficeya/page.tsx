@@ -2,13 +2,24 @@
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
+import AdminHeader from "./components/header/AdminHeader";
+import SettingsPanel from "./components/settings/SettingsPanel";
+import ResetConfirmModal from "./components/settings/ResetConfirmModal";
+import AdminTabNav from "./components/nav/AdminTabNav";
+import AdminSectionLayout from "./components/nav/AdminSectionLayout";
+import FinanceStatus, { PERIOD_LABEL } from "./components/finance/FinanceStatus";
+import RingkasanView from "./components/finance/ringkasan/RingkasanView";
+import OnlineChannelDashboard from "./components/finance/online/OnlineChannelDashboard";
+import OnlineView from "./components/online/OnlineView";
+import OutletRevenueTarget from "./components/outlets/OutletRevenueTarget";
+import { ADMIN_NAV, findViewByLegacy, type AdminView, type OnlineKey } from "./components/nav/nav-config";
 import { parseClosedDays, wibDateStr, getOpenDaysInMonth, WEEKDAY_LABELS_ID } from "@/lib/closed-days";
+import { isQrisSide } from "@/lib/finance/payment";
 import {
   ShieldAlert,
   ArrowLeft,
   DollarSign,
   Droplets,
-  AlertOctagon,
   AlertTriangle,
   CheckCircle2,
   Lock,
@@ -44,7 +55,6 @@ import {
   ArrowDownRight,
   FileSpreadsheet,
   KeyRound,
-  LogOut,
   Target,
   Banknote,
   Coins,
@@ -65,6 +75,7 @@ interface Outlet {
   name: string;
   address?: string;
   target_cups?: number;
+  target_revenue_daily?: number;
   initial_cash?: number;
   closedDays?: string;
   todayCashIn?: number;
@@ -212,7 +223,8 @@ export default function AdminDashboardPage() {
   const [selectedOutletFilter, setSelectedOutletFilter] = useState<string>("all");
 
   // Admin Navigation Tabs: "financial" | "stocks" | "outlets" | "master_menus" | "outlet_menus" | "vouchers" | "purchase_orders" | "social_media"
-  const [activeAdminTab, setActiveAdminTab] = useState<"financial" | "stocks" | "outlets" | "master_menus" | "outlet_menus" | "vouchers" | "purchase_orders" | "social_media">("financial");
+  const [activeAdminTab, setActiveAdminTab] = useState<"financial" | "stocks" | "outlets" | "master_menus" | "outlet_menus" | "vouchers" | "purchase_orders" | "social_media" | "settings" | "online">("financial");
+  const [onlineKey, setOnlineKey] = useState<OnlineKey>("platform");
 
   // ================= TAB 8: SOCIAL MEDIA STRATEGIST STATE =================
   const [socialDrafts, setSocialDrafts] = useState<any[]>([]);
@@ -349,7 +361,9 @@ export default function AdminDashboardPage() {
   const [financePeriod, setFinancePeriod] = useState<string>("30d");
   const [financeData, setFinanceData] = useState<any>(null);
   const [financeLoading, setFinanceLoading] = useState<boolean>(false);
-  const [financeModule, setFinanceModule] = useState<"forecast" | "cashflow" | "profitability" | "balancesheet" | "expenses" | "ledger">("forecast");
+  const [financeError, setFinanceError] = useState<string | null>(null);
+  const financeReqRef = React.useRef(0); // anti respons basi: hanya request terakhir yang boleh menimpa state
+  const [financeModule, setFinanceModule] = useState<"forecast" | "cashflow" | "profitability" | "balancesheet" | "expenses" | "ledger" | "online">("forecast");
   const [financeChartSubTab, setFinanceChartSubTab] = useState<"timeline" | "seasonality" | "accuracy">("timeline");
   const [financeSearch, setFinanceSearch] = useState<string>("");
 
@@ -861,20 +875,26 @@ export default function AdminDashboardPage() {
     targetPeriod = financePeriodRef.current,
     silent: boolean = false
   ) => {
+    const reqId = ++financeReqRef.current;
     if (!silent) setFinanceLoading(true);
     try {
       const res = await fetch(
         `/api/admin/financial-report?outletId=${targetOutlet}&period=${targetPeriod}&_t=${Date.now()}`,
         { cache: "no-store" }
       );
+      const json = await res.json().catch(() => null);
+      if (reqId !== financeReqRef.current) return;
       if (res.ok) {
-        const json = await res.json();
         setFinanceData(json);
+        setFinanceError(null);
+      } else {
+        setFinanceError(json?.error || `Gagal memuat laporan (${res.status})`);
       }
     } catch (e) {
       console.error("Failed to load financial report", e);
+      if (reqId === financeReqRef.current) setFinanceError("Gagal memuat laporan keuangan. Periksa koneksi.");
     } finally {
-      if (!silent) setFinanceLoading(false);
+      if (!silent && reqId === financeReqRef.current) setFinanceLoading(false);
     }
   };
 
@@ -2898,12 +2918,27 @@ export default function AdminDashboardPage() {
     setOpnameValues(zeroed);
   };
 
+  const openReset = (type: "reset_pos" | "reset_database", outletId: string) => {
+    setResetType(type);
+    setResetTargetOutlet(outletId);
+    setResetStatusMessage(null);
+    setConfirmText("");
+    setAdminAuthPin("");
+    setIsResetModalOpen(true);
+  };
+
+  const openChangePin = () => {
+    setChangePinForm({ currentPin: "", newPin: "", confirmPin: "" });
+    setChangePinMessage(null);
+    setIsChangePinOpen(true);
+  };
+
   const handleExecuteReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setResetStatusMessage(null);
 
-    if (resetType === "reset_database" && confirmText.trim().toUpperCase() !== "RESET DATABASE") {
-      setResetStatusMessage("❌ Ketik teks konfirmasi persis: RESET DATABASE");
+    if (confirmText.trim().toUpperCase() !== "RESET") {
+      setResetStatusMessage("❌ Ketik RESET untuk konfirmasi");
       return;
     }
 
@@ -3159,386 +3194,72 @@ export default function AdminDashboardPage() {
     );
   }
 
+  const activeNav = findViewByLegacy(activeAdminTab, financeModule, onlineKey);
+  const handleSelectView = (view: AdminView) => {
+    if (!view.legacyTab) return;
+    if (view.financeModule) setFinanceModule(view.financeModule);
+    if (view.onlineKey) setOnlineKey(view.onlineKey);
+    if (view.legacyTab !== activeAdminTab) {
+      setActiveAdminTab(view.legacyTab);
+      const loaders: Partial<Record<string, () => void>> = {
+        financial: () => loadFinancialReport(),
+        outlets: loadOutlets,
+        master_menus: loadMenus,
+        outlet_menus: loadMenus,
+        vouchers: loadVouchers,
+        purchase_orders: loadPurchaseOrders,
+        social_media: loadSocialDrafts,
+      };
+      loaders[view.legacyTab]?.();
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col">
-      {/* Top Navbar */}
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 shadow-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center space-x-3">
-            <div className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-white p-1 flex items-center justify-center shadow-md shrink-0 border border-amber-400 overflow-hidden">
-              <img src="/logo.jpg" alt="Logo Teh Cap Poci" className="w-full h-full object-contain" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h1 className="font-extrabold text-base sm:text-lg tracking-tight">
-                  YA! Dashboard
-                </h1>
-              </div>
-              <p className="text-xs text-slate-400 font-mono">
-                Laporan Keuangan, Stok BOM &amp; Kontrol Cabang
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => {
-                setRestockOutletId(data?.outlets[0]?.id || "");
-                setIsRestockOpen(true);
-              }}
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-sm"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span className="hidden sm:inline">Restock Central Kitchen</span>
-            </button>
-
-            {/* Tombol Otorisasi Reset Admin */}
-            <div className="flex items-center space-x-1 bg-slate-800 p-1 rounded-xl border border-slate-700">
-              <button
-                onClick={() => {
-                  setResetType("reset_pos");
-                  setResetTargetOutlet(selectedOutletFilter);
-                  setResetStatusMessage(null);
-                  setConfirmText("");
-                  setAdminAuthPin("");
-                  setIsResetModalOpen(true);
-                }}
-                className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/20 text-amber-300 hover:bg-amber-500 hover:text-slate-950 transition"
-                title="Reset Transaksi & Shift Closing POS"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Reset POS</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setResetType("reset_database");
-                  setResetTargetOutlet("all");
-                  setResetStatusMessage(null);
-                  setConfirmText("");
-                  setAdminAuthPin("");
-                  setIsResetModalOpen(true);
-                }}
-                className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/20 text-rose-300 hover:bg-rose-600 hover:text-white transition"
-                title="Reset Total Database (Khusus Testing)"
-              >
-                <Database className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Reset DB</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setBackupMessage(null);
-                  loadBackups();
-                  setIsBackupModalOpen(true);
-                }}
-                className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-500/20 text-blue-300 hover:bg-blue-600 hover:text-white transition"
-                title="Backup & Unduh Database SQLite"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Backup DB</span>
-              </button>
-            </div>
-
-            <button
-              onClick={() => refreshData()}
-              disabled={loading}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-              title="Refresh Manual Sekarang"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-            </button>
-
-            {/* Live Auto-Sync Status Indicator & Toggle */}
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700/80 text-xs">
-              <span className="relative flex h-2 w-2">
-                {isAutoSync && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                )}
-                <span
-                  className={`relative inline-flex rounded-full h-2 w-2 ${isAutoSync ? "bg-emerald-500" : "bg-slate-500"
-                    }`}
-                ></span>
-              </span>
-              <button
-                onClick={() => setIsAutoSync(!isAutoSync)}
-                className="text-[11px] font-bold text-slate-300 hover:text-white transition flex items-center gap-1"
-                title={
-                  isAutoSync
-                    ? `Live Auto-Sync Aktif (Pembaruan otomatis data setiap ${syncIntervalSeconds} detik). Klik untuk menjeda.`
-                    : "Live Auto-Sync Dijeda. Klik untuk mengaktifkan kembali."
-                }
-              >
-                <span className="hidden sm:inline">{isAutoSync ? "Live Sync" : "Sync Dijeda"}</span>
-                <span className="text-[10px] text-emerald-400 font-mono">({syncIntervalSeconds}s)</span>
-              </button>
-            </div>
-
-            {/* Tombol Ganti PIN */}
-            <button
-              onClick={() => {
-                setChangePinForm({ currentPin: "", newPin: "", confirmPin: "" });
-                setChangePinMessage(null);
-                setIsChangePinOpen(true);
-              }}
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500/20 text-amber-300 hover:bg-amber-500 hover:text-slate-950 transition border border-amber-500/30"
-              title="Ganti PIN Keamanan Admin"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Ganti PIN</span>
-            </button>
-
-            <Link
-              href="/download"
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600/30 text-emerald-300 hover:bg-emerald-600 hover:text-white transition border border-emerald-500/40"
-              title="Unduh File APK Android Real Device"
-            >
-              <span>📲</span>
-              <span className="hidden sm:inline">Unduh APK</span>
-            </Link>
-
-            <Link
-              href="/"
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition"
-            >
-              Terminal POS
-            </Link>
-
-            {/* Tombol Logout */}
-            <button
-              onClick={handleLogout}
-              className="flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-rose-900/40 text-slate-300 hover:text-rose-300 transition"
-              title="Keluar dari Owner Portal"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Keluar</span>
-            </button>
-          </div>
-        </div>
-      </header>
+      <AdminHeader
+        onRestock={() => {
+          setRestockOutletId(data?.outlets[0]?.id || "");
+          setIsRestockOpen(true);
+        }}
+        syncState={{ isAutoSync, loading, lastSyncedTime }}
+        onRefresh={() => refreshData()}
+        onOpenBackup={() => {
+          setBackupMessage(null);
+          loadBackups();
+          setIsBackupModalOpen(true);
+        }}
+        onOpenChangePin={openChangePin}
+        onOpenSettings={() => setActiveAdminTab("settings")}
+        onLogout={handleLogout}
+      />
 
       {/* Main Admin Content Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 w-full space-y-6">
-        {/* Navigation Tabs Bar */}
-        <div className="bg-white rounded-2xl p-2 shadow-sm border border-slate-200 flex flex-wrap gap-1.5">
-          <button
-            onClick={() => {
-              setActiveAdminTab("financial");
-              loadFinancialReport();
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "financial"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <TrendingUp className="w-4 h-4" />
-            <span>📊 Laporan Keuangan</span>
-          </button>
-
-          <button
-            onClick={() => setActiveAdminTab("stocks")}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "stocks"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>📦 Stok &amp; Closing</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminTab("outlets");
-              loadOutlets();
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "outlets"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <Store className="w-4 h-4" />
-            <span>🏪 Cabang Kedai ({outletsList.length || data?.outlets.length || 0})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminTab("master_menus");
-              loadMenus();
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "master_menus"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <Coffee className="w-4 h-4" />
-            <span>📋 Master Menu ({groupedAdminMenus.length})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminTab("outlet_menus");
-              loadMenus();
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "outlet_menus"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <Sliders className="w-4 h-4" />
-            <span>🥤 Menu per Kedai</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminTab("vouchers");
-              loadVouchers();
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "vouchers"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <Ticket className="w-4 h-4" />
-            <span>🎟️ Voucher Promo ({voucherStats.total})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminTab("purchase_orders");
-              loadPurchaseOrders();
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "purchase_orders"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <ShoppingBag className="w-4 h-4" />
-            <span>📋 PO &amp; Prediksi Stok</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminTab("social_media");
-              loadSocialDrafts();
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${activeAdminTab === "social_media"
-              ? "bg-emerald-600 text-white shadow-md"
-              : "text-slate-600 hover:bg-slate-100"
-              }`}
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>📱 Konten Sosmed</span>
-          </button>
-        </div>
+        <AdminTabNav activeTab={activeNav.tab} onSelectTab={(k) => handleSelectView(ADMIN_NAV.find((t) => t.key === k)!.views.find((v) => v.enabled)!)} />
+        <AdminSectionLayout
+          views={ADMIN_NAV.find((t) => t.key === activeNav.tab)!.views}
+          activeKey={activeNav.view.key}
+          onSelect={handleSelectView}
+        >
+        {activeAdminTab === "online" && <OnlineView view={onlineKey} />}
+        {activeAdminTab === "settings" && (
+          <SettingsPanel
+            isAutoSync={isAutoSync}
+            setIsAutoSync={setIsAutoSync}
+            syncIntervalSeconds={syncIntervalSeconds}
+            onOpenChangePin={openChangePin}
+            outlets={data?.outlets ?? []}
+            selectedOutletFilter={selectedOutletFilter}
+            onResetPos={(outletId) => openReset("reset_pos", outletId)}
+            onResetDb={() => openReset("reset_database", "all")}
+          />
+        )}
 
         {/* ============================================================== */}
         {/* TAB 1: LAPORAN KEUANGAN & PENJUALAN                            */}
         {/* ============================================================== */}
         {activeAdminTab === "financial" && (
           <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden flex flex-col xl:flex-row min-h-[750px]">
-            {/* ============================================================== */}
-            {/* SUB-SIDEBAR HASHMICRO STYLE                                    */}
-            {/* ============================================================== */}
-            <aside className="w-full xl:w-64 bg-slate-50/70 border-b xl:border-b-0 xl:border-r border-slate-200 p-4 flex flex-col justify-between shrink-0">
-              <div className="space-y-4">
-                {/* Navigation Module Pills */}
-                <nav className="space-y-1 pt-1 text-xs">
-                  <button
-                    onClick={() => setFinanceModule("forecast")}
-                    className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition ${financeModule === "forecast"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                      Revenue Forecast
-                    </span>
-                    <TrendingUp className="w-3.5 h-3.5 opacity-70" />
-                  </button>
-
-                  <button
-                    onClick={() => setFinanceModule("cashflow")}
-                    className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition ${financeModule === "cashflow"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-400"></span>
-                      Cash Flow
-                    </span>
-                    <Wallet className="w-3.5 h-3.5 opacity-70" />
-                  </button>
-
-                  <button
-                    onClick={() => setFinanceModule("profitability")}
-                    className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition ${financeModule === "profitability"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-                      Profitability &amp; HPP
-                    </span>
-                    <DollarSign className="w-3.5 h-3.5 opacity-70" />
-                  </button>
-
-                  <button
-                    onClick={() => setFinanceModule("balancesheet")}
-                    className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition ${financeModule === "balancesheet"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
-                      Neraca Keuangan
-                    </span>
-                    <Scale className="w-3.5 h-3.5 opacity-70" />
-                  </button>
-
-                  <button
-                    onClick={() => setFinanceModule("expenses")}
-                    className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition ${financeModule === "expenses"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
-                      Catatan Biaya &amp; Beban
-                    </span>
-                    <CreditCard className="w-3.5 h-3.5 opacity-70" />
-                  </button>
-
-                  <button
-                    onClick={() => setFinanceModule("ledger")}
-                    className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between transition ${financeModule === "ledger"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
-                      Audit Transaksi
-                    </span>
-                    <FileText className="w-3.5 h-3.5 opacity-70" />
-                  </button>
-                </nav>
-              </div>
-
-              {/* Bottom Sync Info */}
-              <div className="pt-4 border-t border-slate-200/70 text-[10px] text-slate-400 font-mono flex items-center justify-between">
-                <span>SQLite DB Synced</span>
-                <span className="flex items-center gap-1 text-emerald-600 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Live POS
-                </span>
-              </div>
-            </aside>
-
             {/* ============================================================== */}
             {/* MAIN WORKSPACE CONTENT AREA                                    */}
             {/* ============================================================== */}
@@ -3557,19 +3278,16 @@ export default function AdminDashboardPage() {
                             ? "Catatan Biaya & Beban Operasional"
                             : financeModule === "ledger"
                               ? "Audit Riwayat Transaksi"
-                              : financePeriod === "30d"
-                                ? "Proyeksi Penjualan 30 Hari (Forecast)"
-                                : financePeriod === "7d"
-                                  ? "Proyeksi Penjualan 7 Hari (Forecast)"
-                                  : financePeriod === "today"
-                                    ? "Proyeksi Penjualan Hari Ini (Forecast)"
-                                    : "Proyeksi Penjualan & Revenue Forecast"}
+                              : financeModule === "online"
+                                ? "Penjualan Online"
+                                : "Ringkasan"}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {financeModule === "cashflow"
+                    {PERIOD_LABEL[financePeriod]} · {financeModule === "cashflow"
                       ? "Pemantauan aliran kas riil masuk (inflow) vs kas keluar operasional toko (outflow)"
                       : "Proyeksi arus kas masuk dan tren penjualan dibandingkan target perusahaan"}
                   </p>
+                  <FinanceStatus loading={financeLoading} error={financeError} />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -3604,11 +3322,9 @@ export default function AdminDashboardPage() {
                       }}
                       className="bg-transparent text-slate-800 font-bold focus:outline-none cursor-pointer pr-1"
                     >
-                      <option value="30d">30 Hari Terakhir</option>
-                      <option value="7d">7 Hari Terakhir</option>
-                      <option value="today">Hari Ini</option>
-                      <option value="yesterday">Kemarin</option>
-                      <option value="all">Semua Waktu</option>
+                      {Object.entries(PERIOD_LABEL).map(([v, l]) => (
+                        <option key={v} value={v}>{l}</option>
+                      ))}
                     </select>
                   </div>
 
@@ -3630,7 +3346,7 @@ export default function AdminDashboardPage() {
                     className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>+ Add</span>
+                    <span>Tambah biaya</span>
                   </button>
 
                   {/* Refresh Button */}
@@ -3645,6 +3361,11 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
+              {financeModule === "forecast" ? (
+                <RingkasanView data={financeData?.ringkasan} aiInsight={financeData?.aiInsight} loading={financeLoading} />
+              ) : financeModule === "online" ? (
+                <OnlineChannelDashboard channels={financeData?.channels} loading={financeLoading} />
+              ) : (<>
               {/* 3 Kartu Posisi Kas Harian (Total Kas, Kas di Bank, Kas di Peti Cash) */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 <div className="bg-slate-900 text-white rounded-2xl p-4 shadow-xs flex flex-col justify-between">
@@ -3792,7 +3513,7 @@ export default function AdminDashboardPage() {
                   {/* KPI 3: RISIKO DEFISIT */}
                   <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs flex flex-col justify-between">
                     <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                      RISIKO DEFISIT
+                      RISIKO RUGI
                     </span>
                     <div className="mt-2">
                       <h3
@@ -3837,10 +3558,12 @@ export default function AdminDashboardPage() {
                     "Arus kas diproyeksikan tetap di atas target selama periode berjalan. Pertahankan rasio margin dengan audit rutin stok fisik bahan baku."}
                 </p>
               </div>
+              </>)}
 
               {/* MODULE 1: REVENUE FORECAST (Proyeksi Penjualan & Target) */}
               {financeModule === "forecast" && (
                 <div className="space-y-6">
+                  <h3 className="text-sm font-black text-slate-800">Detail proyeksi</h3>
                   {/* Chart Container Card */}
                   <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
                     {/* Sub-tabs header matching HashMicro reference */}
@@ -4772,7 +4495,7 @@ export default function AdminDashboardPage() {
                             {(financeData?.summary?.netProfit || 0) >= 0 ? (
                               <span className="text-emerald-400">🟢 6. Laba Bersih Berjalan (Net Profit)</span>
                             ) : (
-                              <span className="text-rose-400">🔴 6. Defisit / Rugi Bersih Berjalan (Net Loss)</span>
+                              <span className="text-rose-400">🔴 6. Rugi Bersih Berjalan (Net Loss)</span>
                             )}
                           </p>
                           <p className="text-[10px] text-slate-300 font-sans font-normal">
@@ -6153,7 +5876,7 @@ export default function AdminDashboardPage() {
                                     </td>
                                     <td className="py-2.5 px-3">
                                       <span
-                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${t.paymentMethod === "QRIS"
+                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${isQrisSide(t.paymentMethod)
                                           ? "bg-emerald-100 text-emerald-800"
                                           : "bg-amber-100 text-amber-900"
                                           }`}
@@ -7199,6 +6922,8 @@ export default function AdminDashboardPage() {
             </div>
           </div>
         )}
+
+        {activeAdminTab === "outlets" && <OutletRevenueTarget outlets={outletsList} onSaved={loadOutlets} />}
 
         {/* ============================================================== */}
         {/* TAB 4: MASTER KATALOG MENU (PUSAT TAMBAH & HAPUS MENU)         */}
@@ -9247,6 +8972,7 @@ export default function AdminDashboardPage() {
             )}
           </div>
         )}
+        </AdminSectionLayout>
       </main>
 
       {/* ============================================================== */}
@@ -12514,82 +12240,18 @@ export default function AdminDashboardPage() {
       )}
       {/* ============================================================== */}
       {isResetModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-extrabold text-sm text-rose-700 flex items-center gap-1.5">
-                <AlertOctagon className="w-5 h-5 text-rose-600" />
-                {resetType === "reset_pos" ? "Reset Operasional POS" : "Reset Total Database"}
-              </h3>
-              <button
-                onClick={() => setIsResetModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleExecuteReset} className="space-y-4 my-4">
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-1">
-                <p className="font-bold">Peringatan Keamanan:</p>
-                <p>
-                  {resetType === "reset_pos"
-                    ? "Tindakan ini akan menghapus seluruh data transaksi hari ini, pengeluaran kasir (es, gas, dll), dan shift closing untuk kedai terpilih."
-                    : "Tindakan ini akan menghapus seluruh database (termasuk semua pengeluaran) dan mengisi ulang data awal (seeding) untuk kebutuhan testing."}
-                </p>
-              </div>
-
-              {resetType === "reset_database" && (
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Ketik teks persis: <span className="font-mono text-rose-600">RESET DATABASE</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="RESET DATABASE"
-                    value={confirmText}
-                    onChange={(e) => setConfirmText(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Masukkan PIN Otorisasi Admin:
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="PIN Admin"
-                  value={adminAuthPin}
-                  onChange={(e) => setAdminAuthPin(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900"
-                />
-              </div>
-
-              {resetStatusMessage && <p className="text-xs font-bold text-center">{resetStatusMessage}</p>}
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsResetModalOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={resetLoading}
-                  className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md transition"
-                >
-                  {resetLoading ? "Mengeksekusi..." : "Konfirmasi Reset"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <ResetConfirmModal
+          resetType={resetType}
+          targetOutlet={resetTargetOutlet === "all" ? "Semua kedai" : data?.outlets.find((o) => o.id === resetTargetOutlet)?.name ?? resetTargetOutlet}
+          confirmText={confirmText}
+          setConfirmText={setConfirmText}
+          adminAuthPin={adminAuthPin}
+          setAdminAuthPin={setAdminAuthPin}
+          loading={resetLoading}
+          statusMessage={resetStatusMessage}
+          onSubmit={handleExecuteReset}
+          onClose={() => setIsResetModalOpen(false)}
+        />
       )}
 
       {/* ============================================================== */}

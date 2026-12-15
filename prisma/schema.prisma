@@ -19,6 +19,7 @@ model Outlet {
   target_cups    Int             @default(100) // Target penjualan cup per hari (diatur oleh Admin)
   initial_cash   Float           @default(0) // Uang cash yang dibawa (modal kas awal kedai)
   closedDays     String          @default("[]") // JSON array hari tutup mingguan (0=Minggu..6=Sabtu)
+  target_revenue_daily Float     @default(250000) // Target omzet harian (Rp), diatur Admin
   stocks         BoothStock[]
   transactions   Transaction[]
   shiftClosings  ShiftClosing[]
@@ -45,6 +46,8 @@ model Product {
   recipes          BOM_Recipe[]
   transactionItems TransactionItem[]
   outletProducts   OutletProduct[]
+  platformPrices   ProductPlatformPrice[]
+  onlinePromos     OnlinePromo[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
@@ -59,6 +62,7 @@ model RawMaterial {
   recipes      BOM_Recipe[]
   boothStocks  BoothStock[]
   transferLogs StockTransferLog[]
+  onlinePackagings OnlinePackaging[]
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -111,12 +115,27 @@ model Transaction {
   id             String            @id @default(cuid())
   outlet_id      String
   total_amount   Float
-  payment_method String            // "QRIS" or "Cash"
+  payment_method String            // "QRIS" | "Cash" | "Online"
   offline_id     String?           @unique
   created_at     DateTime          @default(now())
+  // --- Online order (additive; semua nullable/default) ---
+  status               String    @default("completed") // "completed" | "cancelled" (online batal = waste)
+  cancelled_at         DateTime?
+  cancel_reason        String?
+  platform_code        String?   // snapshot kode platform, BUKAN relasi
+  platform_name        String?
+  platform_order_id    String?   // 3-6 digit
+  gross_amount         Float?    // sum(list_price*qty) sebelum promo online
+  promo_discount       Float?
+  platform_cut_percent Float?
+  platform_cut_fixed   Float?
+  platform_cut_amount  Float?
+  net_amount           Float?    // total_amount - platform_cut_amount
+  packaging_cost       Float?    // biaya kemasan online (HPP tambahan)
   outlet         Outlet            @relation(fields: [outlet_id], references: [id], onDelete: Cascade)
   items          TransactionItem[]
 
+  @@index([platform_code, created_at])
   @@map("transactions")
 }
 
@@ -126,6 +145,8 @@ model TransactionItem {
   product_id     String
   quantity       Int
   unit_price     Float
+  list_price      Float?   // harga online per platform sebelum promo (snapshot)
+  online_promo_id String?  // snapshot id promo, bukan relasi
   transaction    Transaction @relation(fields: [transaction_id], references: [id], onDelete: Cascade)
   product        Product     @relation(fields: [product_id], references: [id])
 
@@ -156,10 +177,81 @@ model ShiftClosing {
   theft_flag                Boolean  @default(false) // RED Flag: actual_cup < expected_cup
   waste_flag                Boolean  @default(false) // YELLOW Flag: actual_liquid_ml < expected_liquid_ml by > 2%
   notes                     String?
+  online_counts_json        String?  // {"gofood":{"actual":12,"system":11,"diff":1}}
   created_at                DateTime @default(now())
   outlet                    Outlet   @relation(fields: [outlet_id], references: [id], onDelete: Cascade)
 
   @@map("shift_closings")
+}
+
+model Platform {
+  id           String                 @id @default(cuid())
+  code         String                 @unique // "gofood" | "grabfood" | "shopeefood"
+  name         String                 // "GoFood"
+  cut_percent  Float                  @default(0)
+  cut_fixed    Float                  @default(0) // Rp per order
+  logo_url     String?                // "/platforms/gofood.png"
+  is_active    Boolean                @default(true)
+  sort_order   Int                    @default(0)
+  prices       ProductPlatformPrice[]
+  promos       OnlinePromo[]
+  packagings   OnlinePackaging[]
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+
+  @@map("platforms")
+}
+
+model ProductPlatformPrice {
+  id          String   @id @default(cuid())
+  product_id  String
+  platform_id String
+  price       Float
+  is_active   Boolean  @default(true)
+  product     Product  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  platform    Platform @relation(fields: [platform_id], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([product_id, platform_id])
+  @@map("product_platform_prices")
+}
+
+model OnlinePromo {
+  id             String    @id @default(cuid())
+  name           String
+  platform_id    String?   // null = semua platform
+  product_id     String?   // null = semua produk
+  discount_type  String    @default("percent") // "percent" | "amount"
+  discount_value Float
+  min_qty        Int       @default(1)
+  start_at       DateTime?
+  end_at         DateTime?
+  is_active      Boolean   @default(true)
+  notes          String?
+  platform       Platform? @relation(fields: [platform_id], references: [id], onDelete: Cascade)
+  product        Product?  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([is_active])
+  @@map("online_promos")
+}
+
+model OnlinePackaging {
+  id              String      @id @default(cuid())
+  raw_material_id String
+  platform_id     String?     // null = semua platform
+  quantity        Float       @default(1)
+  per             String      @default("order") // "order" | "cup"
+  unit_cost       Float       @default(0)       // Rp per unit, untuk HPP online
+  is_active       Boolean     @default(true)
+  raw_material    RawMaterial @relation(fields: [raw_material_id], references: [id], onDelete: Cascade)
+  platform        Platform?   @relation(fields: [platform_id], references: [id], onDelete: Cascade)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@map("online_packagings")
 }
 
 model OutletProduct {

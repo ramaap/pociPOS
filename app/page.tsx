@@ -7,6 +7,11 @@ import { isClosedOn, parseClosedDays } from "@/lib/closed-days";
 import { ProductGrid } from "@/app/components/pos/ProductGrid";
 import { CartPanel } from "@/app/components/pos/CartPanel";
 import { MobileCartDrawer } from "@/app/components/pos/MobileCartDrawer";
+import MobileBottomBar from "@/app/components/pos/MobileBottomBar";
+import { buildOnlineCheckout } from "@/app/components/pos/online/buildOnlineCheckout";
+import type { OnlineSubmit } from "@/app/components/pos/online/OnlineOrderModal";
+import type { OnlineConfig, PaymentMethod } from "@/lib/online/types";
+import { preloadPlatformLogo } from "@/lib/online/platform-logo-raster";
 import { StockAlertBanners } from "@/app/components/pos/StockAlertBanners";
 import { PosHeader, PosStatusStrip } from "@/app/components/pos/PosHeader";
 import type { ProductAvailability } from "@/app/components/pos/types";
@@ -16,9 +21,9 @@ const OpeningShiftModal = dynamic(() => import("@/app/components/pos/OpeningShif
 const BrewPremixModal = dynamic(() => import("@/app/components/pos/BrewPremixModal"), { ssr: false });
 const SugarSopModal = dynamic(() => import("@/app/components/pos/SugarSopModal"), { ssr: false });
 const LocalHistoryModal = dynamic(() => import("@/app/components/pos/LocalHistoryModal"), { ssr: false });
+const OnlineOrderModal = dynamic(() => import("@/app/components/pos/online/OnlineOrderModal"), { ssr: false });
 const ReceiptPreviewModal = dynamic(() => import("@/app/components/pos/ReceiptPreviewModal"), { ssr: false });
 import {
-  ShoppingBag,
   Plus,
   Minus,
   Trash2,
@@ -36,7 +41,6 @@ import {
   Search,
   Store,
   ChevronDown,
-  ChevronUp,
   RotateCcw,
   Lock,
   Printer,
@@ -209,7 +213,7 @@ export default function PosTerminalPage() {
     timestamp: string;
     items: Array<{ name: string; quantity: number; price: number; subtotal: number }>;
     totalAmount: number;
-    paymentMethod: "Cash" | "QRIS";
+    paymentMethod: PaymentMethod;
   }
 
   const getLocalSaleHistory = (outletId: string): LocalSaleRecord[] => {
@@ -314,6 +318,12 @@ export default function PosTerminalPage() {
   }, []);
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Cash">("QRIS");
+  const [isOnlineModalOpen, setIsOnlineModalOpen] = useState<boolean>(false);
+  const [onlineConfig, setOnlineConfig] = useState<OnlineConfig>({ platforms: [], prices: {}, promos: [], packaging: [] });
+  useEffect(() => {
+    const t = setTimeout(() => onlineConfig.platforms.forEach((p) => preloadPlatformLogo(p.code, p.logoUrl)), 1500);
+    return () => clearTimeout(t);
+  }, [onlineConfig.platforms]);
   const [cashReceivedInput, setCashReceivedInput] = useState<string>("");
   const [isProcessing, startTransition] = useTransition();
   const [checkoutSuccess, setCheckoutSuccess] = useState<boolean>(false);
@@ -1044,6 +1054,10 @@ export default function PosTerminalPage() {
         }
 
         localStorage.setItem("cached_poci_products", JSON.stringify(data.products));
+        if (data.online) {
+          setOnlineConfig(data.online);
+          localStorage.setItem("cached_poci_online_config", JSON.stringify(data.online));
+        }
         localStorage.setItem("cached_poci_materials_" + finalOutletId, JSON.stringify(data.rawMaterials));
         localStorage.setItem("cached_poci_outlets", JSON.stringify(data.outlets));
       }
@@ -1060,6 +1074,8 @@ export default function PosTerminalPage() {
 
       if (cachedOutlets) setOutlets(JSON.parse(cachedOutlets));
       if (cachedProds) setProducts(JSON.parse(cachedProds));
+      const cachedOnline = localStorage.getItem("cached_poci_online_config");
+      if (cachedOnline) setOnlineConfig(JSON.parse(cachedOnline));
       if (cachedMats) setRawMaterials(JSON.parse(cachedMats));
       if (cachedCups) setTodayCupsSold(Number(cachedCups) || 0);
       if (cachedCashIn) setTodayCashIn(Number(cachedCashIn) || 0);
@@ -2112,16 +2128,12 @@ export default function PosTerminalPage() {
     );
   }, [cart]);
 
-  const handlePayCash = useCallback(() => {
-    setPaymentMethod("Cash");
-    setCashReceivedInput(formatNumberWithDots(totalAmount));
+  // BAYAR DI KEDAI: popup Tunai/QRIS lama, metode terakhir dipakai
+  const handlePayInStore = useCallback(() => {
+    if (paymentMethod === "Cash") setCashReceivedInput(formatNumberWithDots(totalAmount));
     setIsCheckoutModalOpen(true);
-  }, [totalAmount]);
-
-  const handlePayQris = useCallback(() => {
-    setPaymentMethod("QRIS");
-    setIsCheckoutModalOpen(true);
-  }, []);
+  }, [paymentMethod, totalAmount]);
+  const handleOnlineOrder = useCallback(() => setIsOnlineModalOpen(true), []);
 
   // Ref ke versi terbaru handleApplyPromoCode agar callback tetap stabil (memo CartPanel & laci mobile tidak pecah)
   const applyPromoCodeRef = useRef(handleApplyPromoCode);
@@ -2132,7 +2144,7 @@ export default function PosTerminalPage() {
     applyPromoCodeRef.current();
   }, []);
 
-  const handleExecuteCheckout = async () => {
+  const handleExecuteCheckout = async (online?: OnlineSubmit) => {
     if (isSimulationMode) {
       alert("Mode Simulasi aktif: transaksi tidak disimpan ke database atau memotong stok.");
       return;
@@ -2157,7 +2169,7 @@ export default function PosTerminalPage() {
     const currentOutlet = outlets.find((o) => o.id === selectedOutletId);
 
     const rawCash = getCashReceivedNum(cashReceivedInput);
-    const receivedNum = paymentMethod === "Cash"
+    const receivedNum = !online && paymentMethod === "Cash"
       ? (rawCash || totalAmount)
       : undefined;
     const changeNum = (receivedNum !== undefined && receivedNum >= totalAmount)
@@ -2165,9 +2177,13 @@ export default function PosTerminalPage() {
       : (receivedNum !== undefined ? 0 : undefined);
 
     const expandedCart = getExpandedCartItems(cart);
+    // Order online: item, harga, struk dari hasil pricing online (bukan keranjang kedai)
+    const ob = online ? buildOnlineCheckout({ ...online, formatName: formatProductName }) : null;
+    const pm: PaymentMethod = online ? "Online" : paymentMethod;
+    const orderTotal = ob ? ob.total : totalAmount;
 
     // Deteksi jika ada item voucher promo (Opsi C: Kupon Struk)
-    const voucherCartItem = cart.find((i) => i.isPromoVoucher);
+    const voucherCartItem = online ? undefined : cart.find((i) => i.isPromoVoucher);
     const voucherBaseCode = voucherCartItem?.voucherCode || generateSimpleVoucherCode();
     const voucherCodes = voucherCartItem ? deriveVoucherCodes(voucherBaseCode, voucherCartItem.quantity) : [];
     const promoVoucherData = voucherCartItem
@@ -2189,7 +2205,7 @@ export default function PosTerminalPage() {
       outletName: currentOutlet?.name || "Es Teh Poci",
       outletCode: currentOutlet?.code || "OUT-01",
       outletAddress: currentOutlet?.address || "Booth Minimarket",
-      items: (() => {
+      items: ob?.receiptItems ?? (() => {
         let tebusApplied = false;
         return expandedCart.flatMap((i) => {
           const sugarLabel =
@@ -2242,8 +2258,9 @@ export default function PosTerminalPage() {
           }];
         });
       })(),
-      totalAmount,
-      paymentMethod,
+      totalAmount: orderTotal,
+      paymentMethod: pm,
+      online: ob?.receiptOnline,
       cashReceived: receivedNum,
       cashChange: changeNum,
       timestamp: new Date().toISOString(),
@@ -2252,11 +2269,11 @@ export default function PosTerminalPage() {
     };
 
     startTransition(async () => {
-      const targetEligibleCups = expandedCart
+      const targetEligibleCups = ob?.cups ?? expandedCart
         .filter((i) => !i.isPromoFree && !i.isPromoVoucher && (i.product?.price || 0) > 0)
         .reduce((acc, curr) => acc + curr.quantity, 0);
 
-      const payloadItems = (() => {
+      const payloadItems = ob?.payloadItems ?? (() => {
         let tebusApplied = false;
         return expandedCart.flatMap((i) => {
           const isTebusTarget =
@@ -2303,7 +2320,7 @@ export default function PosTerminalPage() {
         });
       })();
 
-      const issuedVouchers = cart
+      const issuedVouchers = (online ? [] : cart)
         .filter((i) => i.isPromoVoucher && i.voucherCode)
         .flatMap((v) =>
           deriveVoucherCodes(v.voucherCode!, v.quantity).map((code) => ({
@@ -2317,7 +2334,7 @@ export default function PosTerminalPage() {
       // WRITE-AHEAD PERSISTENCE:
       // Simpan langsung ke antrean offline sebelum network call untuk menjamin zero data loss
       const txOfflineId = `tx_${selectedOutletId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const offlineItems = (() => {
+      const offlineItems = ob?.offlineItems ?? (() => {
         let tebusApplied = false;
         return expandedCart.flatMap((i) => {
           const sugarLabel =
@@ -2387,10 +2404,11 @@ export default function PosTerminalPage() {
         offlineId: txOfflineId,
         outletId: selectedOutletId,
         items: offlineItems,
-        paymentMethod,
-        totalAmount,
+        paymentMethod: pm,
+        online: ob?.payload,
+        totalAmount: orderTotal,
         issuedVouchers: issuedVouchers.length > 0 ? issuedVouchers : undefined,
-        redeemedVoucherCode: redeemedVoucherCode || undefined,
+        redeemedVoucherCode: online ? undefined : redeemedVoucherCode || undefined,
         notes: `Order ${orderNumber}`,
       }, txOfflineId);
 
@@ -2398,7 +2416,7 @@ export default function PosTerminalPage() {
       localStorage.removeItem(`poci_draft_cart_${selectedOutletId}`);
 
       const applyLocalSuccessState = (isOfflineMode: boolean, deductions: any[] = []) => {
-        if (paymentMethod === "Cash") {
+        if (pm === "Cash") {
           setTodayCashIn((prev) => {
             const updated = prev + totalAmount;
             localStorage.setItem("cached_poci_today_cash_in_" + selectedOutletId, String(updated));
@@ -2430,6 +2448,7 @@ export default function PosTerminalPage() {
           ...receiptToPrint,
           isOffline: isOfflineMode,
         });
+        if (online) setIsCheckoutModalOpen(true); // tampilkan struk sukses
         setCheckoutSuccess(true);
         setAutoCloseSeconds(5);
         setIsTimerPaused(false);
@@ -2456,9 +2475,10 @@ export default function PosTerminalPage() {
           body: JSON.stringify({
             outletId: selectedOutletId,
             items: payloadItems,
-            paymentMethod,
+            paymentMethod: pm,
+            online: ob?.payload,
             issuedVouchers: issuedVouchers.length > 0 ? issuedVouchers : undefined,
-            redeemedVoucherCode: redeemedVoucherCode || undefined,
+            redeemedVoucherCode: online ? undefined : redeemedVoucherCode || undefined,
             offlineId: txOfflineId,
           }),
           signal: controller.signal,
@@ -2490,6 +2510,11 @@ export default function PosTerminalPage() {
           // Client error valid (400, 422, stok kurang, dll) -> Batalkan antrean offline dan tampilkan error
           const data = await res.json();
           removePendingTransaction(txOfflineId);
+          if (online && data.duplicate) {
+            setPendingSyncCount(getPendingTransactions().length);
+            if (confirm(`${data.error}\n\nTetap simpan order ini?`)) handleExecuteCheckout({ ...online, allowDuplicate: true });
+            return;
+          }
           saveLocalSaleHistory(selectedOutletId, {
           orderId: receiptToPrint.orderId,
           offlineId: txOfflineId,
@@ -3139,78 +3164,20 @@ export default function PosTerminalPage() {
           promoMessage={promoMessage}
           totalCupsCount={totalCupsCount}
           totalAmount={totalAmount}
-          onPayCash={handlePayCash}
-          onPayQris={handlePayQris}
+          onOnlineOrder={handleOnlineOrder}
+          onPayInStore={handlePayInStore}
         />
       </main>
 
-      {/* Mobile / Tablet (< lg) Sticky Bottom Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-sm p-2.5 sm:p-3 block lg:hidden">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
-          {/* Sisi Kiri: Ringkasan Keranjang & Pemicu Drawer */}
-          <button
-            type="button"
-            onClick={() => setIsMobileCartOpen(!isMobileCartOpen)}
-            className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer active:scale-95 transition"
-          >
-            <div className="relative shrink-0">
-              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
-                <ShoppingBag className="w-5 h-5" />
-              </div>
-              {totalCupsCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center shadow">
-                  {totalCupsCount}
-                </span>
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1 font-mono font-black text-sm sm:text-base text-slate-900">
-                <span>{formatRupiah(totalAmount)}</span>
-                <ChevronUp
-                  className={`w-4 h-4 text-slate-400 transition-transform ${
-                    isMobileCartOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </div>
-              <p className="text-[10px] sm:text-[11px] font-bold text-slate-500 truncate">
-                {totalCupsCount > 0
-                  ? `${totalCupsCount} cup · Ketuk lihat rincian`
-                  : "Keranjang kosong · Sentuh menu"}
-              </p>
-            </div>
-          </button>
-
-          {/* Sisi Kanan: Tombol Aksi Cepat Bayar Tunai & QRIS */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={() => {
-                setPaymentMethod("Cash");
-                setCashReceivedInput(formatNumberWithDots(totalAmount));
-                setIsCheckoutModalOpen(true);
-              }}
-              className="px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer disabled:cursor-not-allowed transition"
-            >
-              <Banknote className="w-4 h-4 text-emerald-400" />
-              <span>Tunai</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={() => {
-                setPaymentMethod("QRIS");
-                setIsCheckoutModalOpen(true);
-              }}
-              className="px-3 sm:px-4 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer disabled:cursor-not-allowed transition"
-            >
-              <QrCode className="w-4 h-4 text-white" />
-              <span>QRIS</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <MobileBottomBar
+        totalAmount={totalAmount}
+        totalCupsCount={totalCupsCount}
+        isMobileCartOpen={isMobileCartOpen}
+        onToggleCart={() => setIsMobileCartOpen(!isMobileCartOpen)}
+        disabled={cart.length === 0}
+        onOnlineOrder={handleOnlineOrder}
+        onPayInStore={handlePayInStore}
+      />
 
       {/* Mobile / Tablet Bottom Sheet Drawer (Hanya Muncul saat Diklik) */}
       {isMobileCartOpen && (
@@ -3235,11 +3202,21 @@ export default function PosTerminalPage() {
           promoMessage={promoMessage}
           totalCupsCount={totalCupsCount}
           totalAmount={totalAmount}
-          onPayCash={handlePayCash}
-          onPayQris={handlePayQris}
+          onOnlineOrder={handleOnlineOrder}
+          onPayInStore={handlePayInStore}
         />
       )}
 
+
+      {isOnlineModalOpen && (
+        <OnlineOrderModal
+          cart={cart}
+          config={onlineConfig}
+          submitting={isProcessing}
+          onSubmit={(r) => { setIsOnlineModalOpen(false); handleExecuteCheckout(r); }}
+          onClose={() => setIsOnlineModalOpen(false)}
+        />
+      )}
 
       {/* Modal QRIS Checkout */}
       {isCheckoutModalOpen && (
@@ -3508,7 +3485,7 @@ export default function PosTerminalPage() {
                   return (
                     <button
                       type="button"
-                      onClick={handleExecuteCheckout}
+                      onClick={() => handleExecuteCheckout()}
                       disabled={isDisabled}
                       className={`w-full py-3.5 px-6 font-extrabold text-sm rounded-xl shadow-lg transition flex items-center justify-center gap-2 ${
                         isDisabled

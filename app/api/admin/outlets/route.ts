@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { CASH_METHODS } from "@/lib/finance/payment";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_TX } from "@/lib/sales/tx-filters";
 import { getCentralVault, mutateCentralCash } from "@/lib/centralCash";
 import { parseClosedDays } from "@/lib/closed-days";
 
@@ -37,6 +39,7 @@ export async function GET() {
             where: {
               unit_price: { gt: 0 },
               transaction: {
+                ...ACTIVE_TX,
                 outlet_id: outlet.id,
                 created_at: { gte: shiftStartTime },
               },
@@ -50,6 +53,7 @@ export async function GET() {
             where: {
               unit_price: 0,
               transaction: {
+                ...ACTIVE_TX,
                 outlet_id: outlet.id,
                 created_at: { gte: shiftStartTime },
               },
@@ -61,9 +65,10 @@ export async function GET() {
           // Pemasukan kas tunai pada shift aktif
           const cashTxs = await prisma.transaction.findMany({
             where: {
+              ...ACTIVE_TX,
               outlet_id: outlet.id,
               created_at: { gte: shiftStartTime },
-              payment_method: { in: ["Cash", "cash", "tunai", "Tunai"] },
+              payment_method: { in: CASH_METHODS },
             },
             select: { total_amount: true },
           });
@@ -122,7 +127,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { action, id, code, name, address, active_status, target_cups, initial_cash, closed_days } = body;
+    const { action, id, code, name, address, active_status, target_cups, initial_cash, closed_days, target_revenue_daily } = body;
 
     // 1. TAMBAH KEDAI BARU
     if (action === "create") {
@@ -220,6 +225,7 @@ export async function POST(req: Request) {
 
       const targetCupsNum = target_cups !== undefined ? Number(target_cups) : undefined;
       const initialCashNum = initial_cash !== undefined ? Number(initial_cash) : undefined;
+      const targetRevNum = target_revenue_daily !== undefined ? Number(target_revenue_daily) : undefined;
 
       const existingOutlet = await prisma.outlet.findUnique({ where: { id } });
 
@@ -232,6 +238,7 @@ export async function POST(req: Request) {
           ...(active_status !== undefined && { active_status: Boolean(active_status) }),
           ...(targetCupsNum !== undefined && !isNaN(targetCupsNum) && targetCupsNum > 0 && { target_cups: targetCupsNum }),
           ...(initialCashNum !== undefined && !isNaN(initialCashNum) && initialCashNum >= 0 && { initial_cash: initialCashNum }),
+          ...(targetRevNum !== undefined && Number.isFinite(targetRevNum) && targetRevNum > 0 && { target_revenue_daily: targetRevNum }),
           ...(closed_days !== undefined && { closedDays: JSON.stringify(parseClosedDays(closed_days)) }),
         },
       });

@@ -7,9 +7,8 @@ import {
   ChevronDown,
   Minus,
   Plus,
-  Banknote,
-  QrCode,
 } from "lucide-react";
+import OrderActionButtons from "./online/OrderActionButtons";
 import { CartItem, Product, formatRupiah } from "./types";
 
 interface MobileCartDrawerProps {
@@ -44,8 +43,8 @@ interface MobileCartDrawerProps {
   promoMessage: { type: "success" | "error"; text: string } | null;
   totalCupsCount: number;
   totalAmount: number;
-  onPayCash: () => void;
-  onPayQris: () => void;
+  onOnlineOrder: () => void;
+  onPayInStore: () => void;
 }
 
 // Laci keranjang mobile/tablet (< lg), dirender hanya saat dibuka
@@ -70,8 +69,8 @@ export const MobileCartDrawer = React.memo(function MobileCartDrawer({
   promoMessage,
   totalCupsCount,
   totalAmount,
-  onPayCash,
-  onPayQris,
+  onOnlineOrder,
+  onPayInStore,
 }: MobileCartDrawerProps) {
   return (
     <div className="fixed inset-0 z-50 block lg:hidden">
@@ -426,32 +425,7 @@ export const MobileCartDrawer = React.memo(function MobileCartDrawer({
           </div>
 
           {/* Tombol Bayar */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={() => {
-                onClose();
-                onPayCash();
-              }}
-              className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-md text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98] cursor-pointer"
-            >
-              <Banknote className="w-4 h-4 text-emerald-400" />
-              <span>Bayar Tunai</span>
-            </button>
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={() => {
-                onClose();
-                onPayQris();
-              }}
-              className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold rounded-xl shadow-md text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98] cursor-pointer"
-            >
-              <QrCode className="w-4 h-4 text-white" />
-              <span>Bayar QRIS</span>
-            </button>
-          </div>
+          <OrderActionButtons disabled={cart.length === 0} onOnlineOrder={() => { onClose(); onOnlineOrder(); }} onPayInStore={() => { onClose(); onPayInStore(); }} />
         </div>
       </div>
     </div>

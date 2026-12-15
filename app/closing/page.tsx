@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { CheckCircle2, AlertTriangle, ShieldCheck, ArrowLeft, Send, Store, Banknote, Lock, KeyRound, X } from "lucide-react";
 import Link from "next/link";
+import OnlineCountsSection from "./OnlineCountsSection";
 import { getPendingTransactions, syncPendingTransactions } from "@/lib/offline-sync";
 
 interface Outlet {
@@ -24,6 +25,7 @@ export default function ShiftClosingPage() {
   const [actualSugarMl, setActualSugarMl] = useState<string>("");
   const [actualCash, setActualCash] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
+  const [onlineCounts, setOnlineCounts] = useState<Record<string, string>>({});
 
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitSuccess, setSubmitSuccess] = useState<boolean>(false);
@@ -132,6 +134,9 @@ export default function ShiftClosingPage() {
       return;
     }
 
+    const onlineCountsNum: Record<string, number> = {};
+    for (const [code, v] of Object.entries(onlineCounts)) if (v !== "") onlineCountsNum[code] = Number(v);
+
     // Guard sinkronisasi offline sebelum tutup shift
     const pendingTxs = getPendingTransactions();
     if (pendingTxs.length > 0) {
@@ -177,6 +182,7 @@ export default function ShiftClosingPage() {
           actual_sugar_ml: sugarNum,
           actual_cash: cashNum,
           notes: notes.trim(),
+          online_counts: onlineCountsNum,
         }),
       });
 
@@ -205,6 +211,7 @@ export default function ShiftClosingPage() {
           actual_sugar_ml: sugarNum,
           actual_cash: cashNum,
           notes: notes.trim(),
+          online_counts: onlineCountsNum,
           timestamp: new Date().toISOString(),
         });
         localStorage.setItem("offline_shift_closing", JSON.stringify(offlineQueue));
@@ -551,6 +558,12 @@ export default function ShiftClosingPage() {
                   />
                 </div>
               </div>
+
+              <OnlineCountsSection
+                outletId={selectedOutletId}
+                value={onlineCounts}
+                onChange={(code, v) => setOnlineCounts((prev) => ({ ...prev, [code]: v }))}
+              />
 
               {/* Field 5: Catatan */}
               <div>

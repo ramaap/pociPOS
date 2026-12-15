@@ -4,6 +4,7 @@ import React from "react";
 import { X } from "lucide-react";
 import { getPendingTransactions } from "@/lib/offline-sync";
 import { formatRupiah } from "./types";
+import { isCash, isQrisSide } from "@/lib/finance/payment";
 
 interface LocalSaleRecord {
   offlineId: string;
@@ -33,10 +34,10 @@ export default function LocalHistoryModal({
   const localHistory = getLocalSaleHistory(outletId);
   const pendingIds = new Set(getPendingTransactions().map((t) => t.offlineId));
   const totalCash = localHistory
-    .filter((r) => r.paymentMethod === "Cash")
+    .filter((r) => isCash(r.paymentMethod))
     .reduce((s, r) => s + r.totalAmount, 0);
   const totalQris = localHistory
-    .filter((r) => r.paymentMethod === "QRIS")
+    .filter((r) => isQrisSide(r.paymentMethod))
     .reduce((s, r) => s + r.totalAmount, 0);
   const totalCupsLocal = localHistory.reduce(
     (s, r) =>
@@ -83,7 +84,7 @@ export default function LocalHistoryModal({
             </div>
           </div>
           <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200">
-            <div className="text-sky-700 font-bold">QRIS</div>
+            <div className="text-sky-700 font-bold">QRIS + Online</div>
             <div className="font-black text-sky-950 text-sm font-mono">
               {formatRupiah(totalQris)}
             </div>
@@ -117,7 +118,7 @@ export default function LocalHistoryModal({
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                          rec.paymentMethod === "Cash"
+                          isCash(rec.paymentMethod)
                             ? "bg-emerald-100 text-emerald-800"
                             : "bg-sky-100 text-sky-800"
                         }`}

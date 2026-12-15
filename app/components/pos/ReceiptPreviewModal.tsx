@@ -4,6 +4,8 @@ import React from "react";
 import { Banknote, Bluetooth, CheckCircle2, Printer } from "lucide-react";
 import { ReceiptData, isAndroidDevice } from "@/lib/escpos-printer";
 import { formatRupiah } from "./types";
+import OnlineReceiptPreview from "./online/OnlineReceiptPreview";
+import { isOnlineReceipt } from "@/lib/receipt/online-receipt";
 
 interface ReceiptPreviewModalProps {
   completedReceipt: ReceiptData | null;
@@ -76,6 +78,9 @@ export default function ReceiptPreviewModal({
         )}
 
         {/* Preview Kertas Struk Thermal (58mm POS Style) */}
+        {completedReceipt && isOnlineReceipt(completedReceipt) ? (
+          <OnlineReceiptPreview receipt={completedReceipt} formatProductName={formatProductName} />
+        ) : (
         <div className="bg-slate-50 border-2 border-dashed border-slate-300 rounded-2xl p-4 text-left font-mono text-[11px] text-slate-800 shadow-inner relative select-none">
           <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold tracking-wider font-sans uppercase">
             Preview 58mm
@@ -225,6 +230,7 @@ export default function ReceiptPreviewModal({
             <p className="text-[8px] text-slate-400">Follow IG: @yatehpoci</p>
           </div>
         </div>
+        )}
       </div>
 
       {/* Sticky Footer: Tombol Aksi Cetak Tunggal & Transaksi Baru Otomatis */}
