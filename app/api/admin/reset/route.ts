@@ -106,7 +106,6 @@ export async function POST(req: Request) {
       const rawArenLatte = await prisma.rawMaterial.create({ data: { name: "Poci Mix Aren Latte 25g", unit: "sachet" } });
       const rawCoconutLatte = await prisma.rawMaterial.create({ data: { name: "Poci Mix Coconut Latte 25g", unit: "sachet" } });
       const rawTehTarik = await prisma.rawMaterial.create({ data: { name: "Poci Teh Tarik Gula Aren", unit: "sachet" } });
-      const rawTehKrampul = await prisma.rawMaterial.create({ data: { name: "Poci Teh Krampul Selasih", unit: "sachet" } });
 
       const allRawMaterials = [
         { mat: cupReg, stockOut1: 300, stockOut2: 250 },
@@ -127,7 +126,6 @@ export async function POST(req: Request) {
         { mat: rawArenLatte, stockOut1: 50, stockOut2: 50 },
         { mat: rawCoconutLatte, stockOut1: 50, stockOut2: 50 },
         { mat: rawTehTarik, stockOut1: 50, stockOut2: 50 },
-        { mat: rawTehKrampul, stockOut1: 50, stockOut2: 50 },
       ];
 
       for (const item of allRawMaterials) {
@@ -165,7 +163,6 @@ export async function POST(req: Request) {
         { name: "Aren Latte Iced Tea", category: "milky", priceJumbo: 10000, flavorMaterialId: rawArenLatte.id },
         { name: "Coconut Latte Iced Tea", category: "milky", priceJumbo: 10000, flavorMaterialId: rawCoconutLatte.id },
         { name: "Teh Tarik Gula Aren", category: "milky", priceJumbo: 10000, flavorMaterialId: rawTehTarik.id },
-        { name: "Teh Krampul Selasih", category: "fruity", priceJumbo: 10000, flavorMaterialId: rawTehKrampul.id },
       ];
 
       const createdProducts = [];
@@ -223,9 +220,6 @@ export async function POST(req: Request) {
             mixCost = 1000;
           } else if (n.includes("milk tea")) {
             mixName = "Poci Mix Milk Tea 15g";
-            mixCost = 1500;
-          } else if (n.includes("krampul")) {
-            mixName = "ETP Teh Krampul Selasih";
             mixCost = 1500;
           } else if (n.includes("cappuccino")) {
             mixName = "Poci Mix Cappuccino 10g";

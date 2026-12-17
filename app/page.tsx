@@ -175,7 +175,6 @@ const FLAVOR_METAS: Record<string, FlavorMeta> = {
   "Aren Latte Iced Tea": { baseName: "Aren Latte Iced Tea", category: "milky", circleBg: "bg-amber-800", badgeBg: "bg-amber-100", badgeText: "text-amber-900", icon: "☕", imageUrl: "/images/products/aren_latte.jpg" },
   "Coconut Latte Iced Tea": { baseName: "Coconut Latte Iced Tea", category: "milky", circleBg: "bg-teal-700", badgeBg: "bg-teal-100", badgeText: "text-teal-900", icon: "🥥", imageUrl: "/images/products/coconut_latte.jpg" },
   "Teh Tarik Gula Aren": { baseName: "Teh Tarik Gula Aren", category: "milky", circleBg: "bg-amber-900", badgeBg: "bg-amber-100", badgeText: "text-amber-950", icon: "🧋", imageUrl: "/images/products/teh_tarik_gula_aren.jpg" },
-  "Teh Krampul Selasih": { baseName: "Teh Krampul Selasih", category: "fruity", circleBg: "bg-lime-600", badgeBg: "bg-lime-100", badgeText: "text-lime-900", icon: "🍹", imageUrl: "/images/products/teh_krampul_selasih.jpg" },
 };
 
 // Voucher qty N = N kode (1 kode = 1 cup). Kode ke-2 dst diturunkan dari kode dasar agar struk & database selalu sama.
@@ -820,7 +819,7 @@ export default function PosTerminalPage() {
     const initialStocks: Record<string, number> = {};
     rawMaterials.forEach((rm) => {
       const lower = rm.name.toLowerCase();
-      if (lower.includes("kantong teh") || lower.includes("krampul selasih")) return;
+      if (lower.includes("kantong teh")) return;
       initialStocks[rm.id] = rm.current_stock || 0;
     });
     setOpeningStockValues(initialStocks);
@@ -1430,8 +1429,7 @@ export default function PosTerminalPage() {
       lower.includes("orange") ||
       lower.includes("guava") ||
       lower.includes("lychee") ||
-      lower.includes("lemon honey") ||
-      lower.includes("krampul")
+      lower.includes("lemon honey")
     );
   };
 

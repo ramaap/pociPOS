@@ -182,7 +182,7 @@ export default function OpeningShiftModal({
                 {rawMaterials
                   .filter((rm) => {
                     const lower = rm.name.toLowerCase();
-                    return !lower.includes("kantong teh") && !lower.includes("krampul selasih");
+                    return !lower.includes("kantong teh");
                   })
                   .map((rm) => {
                     const currentVal =

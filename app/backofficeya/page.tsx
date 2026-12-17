@@ -613,7 +613,6 @@ export default function AdminDashboardPage() {
     if (nameLower.includes("lemon honey")) return { name: "Poci Mix Lemon Honey 3g", cost: 1000 };
     if (nameLower.includes("lychee")) return { name: "Poci Mix Lychee 3g", cost: 1000 };
     if (nameLower.includes("milk")) return { name: "Poci Mix Milk Tea 15g", cost: 1500 };
-    if (nameLower.includes("krampul")) return { name: "ETP Teh Krampul Selasih", cost: 1500 };
     if (nameLower.includes("cappuccino")) return { name: "Poci Mix Cappuccino 10g", cost: 1600 };
     if (nameLower.includes("chocolate")) return { name: "Poci Mix Chocolate", cost: 1600 };
     if (nameLower.includes("tarik")) return { name: "ETP Teh Tarik Gula Aren", cost: 2000 };

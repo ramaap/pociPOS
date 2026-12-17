@@ -40,8 +40,6 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "poci mix lemon honey 3g": 1000,
   "poci mix lychee 3g": 1000,
   "poci mix milk tea 15g": 1500,
-  "poci teh krampul selasih": 1500,
-  "etp teh krampul selasih": 1500,
   "poci mix cappuccino 10g": 1600,
   "poci mix chocolate": 1600,
   "poci teh tarik gula aren": 2000,
@@ -67,7 +65,6 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "poci mix aren latte 25 g": 3000,
   "poci mix coconut latte 25 g": 3000,
   "es teh poci teh tarik gula aren": 2000,
-  "es teh poci teh krampul selasih": 1500,
 
   // Backward compatibility (Nama sachet & syrup lama)
   "sachet vanilla": 1200,
@@ -87,7 +84,6 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "sachet aren latte": 1800,
   "sachet coconut latte": 1800,
   "sachet teh tarik gula aren": 1800,
-  "sachet teh krampul selasih": 1500,
   "vanilla syrup": 1200,
   "thai tea mix": 1500,
   "milk tea mix": 1500,
