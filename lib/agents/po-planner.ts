@@ -26,55 +26,37 @@ export interface POItemPayload {
 }
 
 /**
- * Menghitung kecepatan pemakaian bahan baku 14 hari terakhir (Sales Velocity)
- * & memprediksi kebutuhan order ke Supplier.
+ * Pemakaian = total keluar gudang (restock ke kedai) 14 hari / 14 hari kalender;
+ * target stok 14 hari; PERLU ORDER jika habis < 10 hari atau stok < batas khusus.
  */
 export async function calculateDemandForecast(): Promise<MaterialForecast[]> {
   const { prisma } = await import("@/lib/prisma");
-  const now = new Date();
-  const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
+  const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
 
-  const [materials, recentTxItems] = await Promise.all([
+  const [materials, outflows] = await Promise.all([
     prisma.rawMaterial.findMany({
       orderBy: { name: "asc" },
       include: { boothStocks: true },
     }),
-    prisma.transactionItem.findMany({
+    prisma.stockTransferLog.groupBy({
+      by: ["raw_material_id"],
       where: {
-        transaction: {
-          created_at: { gte: fourteenDaysAgo },
-        },
+        from_location: "central",
+        type: "restock",
+        to_location: { notIn: ["central", "supplier"] },
+        created_at: { gte: fourteenDaysAgo },
       },
-      include: {
-        transaction: { select: { created_at: true } },
-        product: {
-          include: {
-            recipes: true,
-          },
-        },
-      },
+      _sum: { quantity: true },
     }),
   ]);
 
-  // Hitung jumlah hari aktif transaksi dalam 14 hari terakhir (minimal 1 hari)
-  const activeDaysSet = new Set<string>();
-  const usage14dMap = new Map<string, number>();
-
-  for (const item of recentTxItems) {
-    const dayKey = item.transaction.created_at.toISOString().slice(0, 10);
-    activeDaysSet.add(dayKey);
-
-    for (const bom of item.product.recipes) {
-      const prev = usage14dMap.get(bom.raw_material_id) || 0;
-      usage14dMap.set(bom.raw_material_id, prev + bom.quantity * item.quantity);
-    }
-  }
-
-  const activeDays = Math.max(1, activeDaysSet.size);
+  const total14Map = new Map(
+    outflows.map((o) => [o.raw_material_id, o._sum.quantity ?? 0])
+  );
 
   return materials.map((m) => {
-    const totalUsed = usage14dMap.get(m.id) || 0;
-    const avgDaily = Number((totalUsed / activeDays).toFixed(2));
+    const total14 = total14Map.get(m.id) ?? 0;
+    const avgDaily = Number((total14 / 14).toFixed(2));
     const centralStock = Math.round(m.master_stock);
     const boothTotal = Math.round(
       m.boothStocks.reduce((acc, s) => acc + s.current_stock, 0)
@@ -82,18 +64,13 @@ export async function calculateDemandForecast(): Promise<MaterialForecast[]> {
     const daysLeft =
       avgDaily > 0 ? Number((centralStock / avgDaily).toFixed(1)) : 999;
 
-    const threshold =
-      AGENT_CONFIG.CENTRAL_REORDER_POINTS[m.name] ??
-      AGENT_CONFIG.CENTRAL_REORDER_POINTS.default;
-
+    // Batas khusus per bahan saja; fallback "default" tidak dipakai.
+    const custom: number | undefined =
+      m.name === "default" ? undefined : AGENT_CONFIG.CENTRAL_REORDER_POINTS[m.name];
     const needsOrder =
-      centralStock < threshold || (avgDaily > 0 && daysLeft <= 3);
-
-    // Target cakupan stok: 8 hari pemakaian (7 hari operasional + 1 hari buffer pengiriman)
-    const targetStock = Math.max(threshold * 2, Math.ceil(avgDaily * 8));
-    const recommendedQty = needsOrder
-      ? Math.max(threshold, targetStock - centralStock)
-      : 0;
+      (avgDaily > 0 && daysLeft < 10) ||
+      (custom !== undefined && centralStock < custom);
+    const recommendedQty = Math.max(0, Math.ceil(total14 - centralStock));
 
     return {
       raw_material_id: m.id,
@@ -103,7 +80,7 @@ export async function calculateDemandForecast(): Promise<MaterialForecast[]> {
       booth_stock_total: boothTotal,
       avg_daily_usage: avgDaily,
       days_left_central: daysLeft,
-      reorder_threshold: threshold,
+      reorder_threshold: custom ?? 0,
       needs_order: needsOrder,
       recommended_qty: recommendedQty,
     };

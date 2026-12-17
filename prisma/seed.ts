@@ -63,7 +63,6 @@ async function main() {
   const rawArenLatte = await prisma.rawMaterial.create({ data: { name: "Poci Mix Aren Latte 25g", unit: "sachet" } });
   const rawCoconutLatte = await prisma.rawMaterial.create({ data: { name: "Poci Mix Coconut Latte 25g", unit: "sachet" } });
   const rawTehTarik = await prisma.rawMaterial.create({ data: { name: "Poci Teh Tarik Gula Aren", unit: "sachet" } });
-  const rawTehKrampul = await prisma.rawMaterial.create({ data: { name: "Poci Teh Krampul Selasih", unit: "sachet" } });
 
   const allRawMaterials = [
     { mat: cupReg, stockOut1: 300, stockOut2: 250 },
@@ -84,7 +83,6 @@ async function main() {
     { mat: rawArenLatte, stockOut1: 50, stockOut2: 50 },
     { mat: rawCoconutLatte, stockOut1: 50, stockOut2: 50 },
     { mat: rawTehTarik, stockOut1: 50, stockOut2: 50 },
-    { mat: rawTehKrampul, stockOut1: 50, stockOut2: 50 },
   ];
 
   // 4. Inisialisasi Stok Mandiri per Outlet (BoothStock)
@@ -125,7 +123,6 @@ async function main() {
     { name: "Aren Latte Iced Tea", category: "milky", priceJumbo: 10000, flavorMaterialId: rawArenLatte.id },
     { name: "Coconut Latte Iced Tea", category: "milky", priceJumbo: 10000, flavorMaterialId: rawCoconutLatte.id },
     { name: "Teh Tarik Gula Aren", category: "milky", priceJumbo: 10000, flavorMaterialId: rawTehTarik.id },
-    { name: "Teh Krampul Selasih", category: "fruity", priceJumbo: 10000, flavorMaterialId: rawTehKrampul.id },
   ];
 
   const createdProducts = [];
@@ -135,20 +132,19 @@ async function main() {
     // Hanya Jasmine Tea original yang memiliki opsi Reguler & Jumbo.
     if (!item.flavorMaterialId && item.priceReg) {
       const regBreakdown = [
-        { name: "Poci Jasmine Kantong (180ml)", cost: 170 },
-        { name: "Gula Pasir Rose Brand (40ml)", cost: 558 },
+        { name: "Biang Teh (180ml)", cost: 202 },
+        { name: "Gula Cair (40ml)", cost: 484 },
         { name: "Cup Es Teh Reguler Poci", cost: 600 },
         { name: "Sedotan Poci Single Wrap", cost: 93 },
-        { name: "Plastik Seal Kecil", cost: 200 },
-        { name: "Estimasi Air Galon", cost: 71 },
-        { name: "Estimasi Es Batu Kristal", cost: 250 },
-        { name: "Estimasi Kantong Plastik Cup", cost: 50 },
+        { name: "Plastik Seal Kecil", cost: 100 },
+        { name: "Estimasi Es Batu Kristal (250 g)", cost: 158 },
+        { name: "Plastik kresek", cost: 68 },
       ];
       const prodReg = await prisma.product.create({
         data: {
           name: `${item.name} (Reguler)`,
           price: item.priceReg,
-          cost_price: 1992,
+          cost_price: 1705,
           hpp_breakdown: JSON.stringify(regBreakdown),
           category: item.category,
           active_status: true,
@@ -164,14 +160,13 @@ async function main() {
 
     const isOriginal = !item.flavorMaterialId;
     const jumBreakdown = [
-      { name: "Poci Jasmine Kantong Jumbo", cost: 188 },
-      { name: "Gula Pasir Rose Brand (1 kg)", cost: 697 },
+      { name: "Biang Teh (200ml)", cost: 224 },
+      { name: "Gula Cair (50ml)", cost: 606 },
       { name: "Cup Es Teh 22 oz Poci", cost: 800 },
       { name: "Sedotan Poci Single Wrap", cost: 93 },
-      { name: "Plastik Seal Kecil", cost: 200 },
-      { name: "Estimasi Air Galon (8 liter)", cost: 79 },
-      { name: "Estimasi Es Batu Kristal (250 g)", cost: 300 },
-      { name: "Estimasi Kantong Plastik Cup", cost: 50 },
+      { name: "Plastik Seal Kecil", cost: 100 },
+      { name: "Estimasi Es Batu Kristal (250 g)", cost: 158 },
+      { name: "Plastik kresek", cost: 68 },
     ];
     if (!isOriginal) {
       let mixName = "Poci Mix";
@@ -185,9 +180,6 @@ async function main() {
         mixCost = 1000;
       } else if (n.includes("milk tea")) {
         mixName = "Poci Mix Milk Tea 15g";
-        mixCost = 1500;
-      } else if (n.includes("krampul")) {
-        mixName = "ETP Teh Krampul Selasih";
         mixCost = 1500;
       } else if (n.includes("cappuccino")) {
         mixName = "Poci Mix Cappuccino 10g";

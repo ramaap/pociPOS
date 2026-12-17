@@ -9,6 +9,9 @@ import AdminTabNav from "./components/nav/AdminTabNav";
 import AdminSectionLayout from "./components/nav/AdminSectionLayout";
 import FinanceStatus, { PERIOD_LABEL } from "./components/finance/FinanceStatus";
 import RingkasanView from "./components/finance/ringkasan/RingkasanView";
+import RevenueTimelineChart from "./components/finance/ringkasan/RevenueTimelineChart";
+import SeasonalityChart from "./components/finance/ringkasan/SeasonalityChart";
+import ForecastAccuracyChart from "./components/finance/ringkasan/ForecastAccuracyChart";
 import OnlineChannelDashboard from "./components/finance/online/OnlineChannelDashboard";
 import OnlineView from "./components/online/OnlineView";
 import OutletRevenueTarget from "./components/outlets/OutletRevenueTarget";
@@ -392,6 +395,8 @@ export default function AdminDashboardPage() {
     description: "",
     amount: "",
   });
+  const [timelineSort, setTimelineSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [expenseLoading, setExpenseLoading] = useState<boolean>(false);
   const [expenseMessage, setExpenseMessage] = useState<string | null>(null);
 
@@ -613,7 +618,6 @@ export default function AdminDashboardPage() {
     if (nameLower.includes("lemon honey")) return { name: "Poci Mix Lemon Honey 3g", cost: 1000 };
     if (nameLower.includes("lychee")) return { name: "Poci Mix Lychee 3g", cost: 1000 };
     if (nameLower.includes("milk")) return { name: "Poci Mix Milk Tea 15g", cost: 1500 };
-    if (nameLower.includes("krampul")) return { name: "ETP Teh Krampul Selasih", cost: 1500 };
     if (nameLower.includes("cappuccino")) return { name: "Poci Mix Cappuccino 10g", cost: 1600 };
     if (nameLower.includes("chocolate")) return { name: "Poci Mix Chocolate", cost: 1600 };
     if (nameLower.includes("tarik")) return { name: "ETP Teh Tarik Gula Aren", cost: 2000 };
@@ -624,6 +628,13 @@ export default function AdminDashboardPage() {
     if (nameLower.includes("vanilla")) return { name: "Poci Mix Vanilla", cost: 1200 };
     return null;
   };
+
+  const HPP_EXTRAS: HppComponentItem[] = [
+    { name: "Sedotan Poci Single Wrap", cost: 93 },
+    { name: "Plastik Seal Kecil", cost: 100 },
+    { name: "Estimasi Es Batu Kristal (250 g)", cost: 158 },
+    { name: "Plastik kresek", cost: 68 },
+  ];
 
   const getDefaultHppTemplate = (product: any): HppComponentItem[] => {
     const isReg = product.name?.toLowerCase().includes("reguler");
@@ -636,9 +647,10 @@ export default function AdminDashboardPage() {
 
     if (isReg) {
       const items: HppComponentItem[] = [
-        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (180ml)", cost: 540 }]),
-        { name: "Gula Cair (40ml)", cost: 560 },
+        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (180ml)", cost: 202 }]),
+        { name: "Gula Cair (40ml)", cost: 484 },
         { name: "Cup Es Teh Reguler Poci", cost: 600 },
+        ...HPP_EXTRAS,
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
@@ -652,9 +664,10 @@ export default function AdminDashboardPage() {
       return items;
     } else {
       const items: HppComponentItem[] = [
-        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (200ml)", cost: 600 }]),
-        { name: "Gula Cair (50ml)", cost: 700 },
+        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (200ml)", cost: 224 }]),
+        { name: "Gula Cair (50ml)", cost: 606 },
         { name: "Cup Es Teh 22 oz Poci", cost: 800 },
+        ...HPP_EXTRAS,
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
@@ -718,12 +731,12 @@ export default function AdminDashboardPage() {
         defaultCost = isReg ? 600 : 800;
         break;
       case "gula":
-        name = isReg ? "Gula Pasir Rose Brand (40ml)" : "Gula Pasir Rose Brand (1 kg)";
-        defaultCost = isReg ? 558 : 697;
+        name = isReg ? "Gula Cair (40ml)" : "Gula Cair (50ml)";
+        defaultCost = isReg ? 484 : 606;
         break;
       case "teh":
-        name = isReg ? "Poci Jasmine Kantong (180ml)" : "Poci Jasmine Kantong Jumbo";
-        defaultCost = isReg ? 170 : 188;
+        name = isReg ? "Biang Teh (180ml)" : "Biang Teh (200ml)";
+        defaultCost = isReg ? 202 : 224;
         break;
       case "sedotan":
         name = "Sedotan Poci Single Wrap";
@@ -731,19 +744,19 @@ export default function AdminDashboardPage() {
         break;
       case "seal":
         name = "Plastik Seal Kecil";
-        defaultCost = 200;
+        defaultCost = 100;
         break;
       case "air":
         name = isReg ? "Estimasi Air Galon" : "Estimasi Air Galon (8 liter)";
-        defaultCost = isReg ? 71 : 79;
+        defaultCost = 0;
         break;
       case "es":
-        name = isReg ? "Estimasi Es Batu Kristal" : "Estimasi Es Batu Kristal (250 g)";
-        defaultCost = isReg ? 250 : 300;
+        name = "Estimasi Es Batu Kristal (250 g)";
+        defaultCost = 158;
         break;
       case "plastik":
-        name = "Estimasi Kantong Plastik Cup";
-        defaultCost = 50;
+        name = "Plastik kresek";
+        defaultCost = 68;
         break;
       case "sachet":
         const mix = getProductMixInfo(selectedHppProduct?.name?.toLowerCase() || "");
@@ -948,7 +961,8 @@ export default function AdminDashboardPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "add_expense",
+          action: editingExpenseId ? "update_expense" : "add_expense",
+          expenseId: editingExpenseId,
           outletId: expenseForm.outletId,
           category: expenseSource === "bank" ? `[BANK] ${expenseForm.category}` : expenseForm.category,
           description: expenseForm.description,
@@ -958,6 +972,7 @@ export default function AdminDashboardPage() {
       const json = await res.json();
       if (res.ok) {
         setIsAddExpenseOpen(false);
+        setEditingExpenseId(null);
         setExpenseForm({ outletId: "all", category: "operasional", description: "", amount: "" });
         setExpenseSource("cash_kedai");
         loadFinancialReport(financeOutlet, financePeriod);
@@ -969,6 +984,20 @@ export default function AdminDashboardPage() {
     } finally {
       setExpenseLoading(false);
     }
+  };
+
+  const handleEditExpense = (exp: any) => {
+    const isBank = /^\[BANK\]\s*/i.test(exp.category || "");
+    setEditingExpenseId(exp.id);
+    setExpenseSource(isBank ? "bank" : "cash_kedai");
+    setExpenseForm({
+      outletId: exp.outlet_id || "all",
+      category: String(exp.category || "operasional").replace(/^\[BANK\]\s*/i, ""),
+      description: exp.description || "",
+      amount: String(exp.amount ?? ""),
+    });
+    setExpenseMessage(null);
+    setIsAddExpenseOpen(true);
   };
 
   const handleDeleteExpense = async (expenseId: string) => {
@@ -3341,6 +3370,9 @@ export default function AdminDashboardPage() {
                   <button
                     onClick={() => {
                       setExpenseMessage(null);
+                      setEditingExpenseId(null);
+                      setExpenseForm({ outletId: "all", category: "operasional", description: "", amount: "" });
+                      setExpenseSource("cash_kedai");
                       setIsAddExpenseOpen(true);
                     }}
                     className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
@@ -3597,186 +3629,9 @@ export default function AdminDashboardPage() {
                       </button>
                     </div>
 
-                    {/* Interactive SVG Chart */}
-                    {(() => {
-                      const timeline = financeData?.timeline || [];
-                      const count = timeline.length;
-                      if (count === 0) {
-                        return (
-                          <div className="py-20 text-center text-slate-400 text-xs">
-                            Belum ada data timeline transaksi di rentang waktu ini
-                          </div>
-                        );
-                      }
-
-                      const maxVal =
-                        Math.max(
-                          ...timeline.map((t: any) =>
-                            Math.max(t.revenue || 0, t.target || 0, t.projection || 0)
-                          ),
-                          100000
-                        ) * 1.15;
-
-                      const svgW = 860;
-                      const svgH = 260;
-                      const padL = 72;
-                      const padR = 24;
-                      const padT = 24;
-                      const padB = 40;
-                      const plotW = svgW - padL - padR;
-                      const plotH = svgH - padT - padB;
-
-                      const getX = (i: number) => {
-                        if (count <= 1) return padL + plotW / 2;
-                        return padL + (i / (count - 1)) * plotW;
-                      };
-
-                      const getY = (val: number) => {
-                        const clamped = Math.max(0, val);
-                        return padT + plotH - (clamped / maxVal) * plotH;
-                      };
-
-                      const revCoords = timeline.map((t: any, i: number) => ({
-                        x: getX(i),
-                        y: getY(t.revenue),
-                        val: t.revenue,
-                        label: t.label,
-                        target: t.target,
-                        projection: t.projection,
-                      }));
-
-                      const revPathD =
-                        revCoords.length > 0 ? `M ${revCoords.map((c: any) => `${c.x} ${c.y}`).join(" L ")}` : "";
-                      const targetPathD =
-                        revCoords.length > 0
-                          ? `M ${revCoords.map((c: any) => `${c.x} ${getY(c.target)}`).join(" L ")}`
-                          : "";
-                      const projPathD =
-                        revCoords.length > 0
-                          ? `M ${revCoords.map((c: any) => `${c.x} ${getY(c.projection)}`).join(" L ")}`
-                          : "";
-
-                      // Shaded projection band (cone area)
-                      const projUpper = revCoords.map((c: any) => `${c.x},${getY(Math.round(c.projection * 1.12))}`);
-                      const projLower = [...revCoords]
-                        .reverse()
-                        .map((c: any) => `${c.x},${getY(Math.round(c.projection * 0.88))}`);
-                      const projPolygonPoints = [...projUpper, ...projLower].join(" ");
-
-                      // Y ticks
-                      const yTicks = [0, 0.33, 0.66, 1].map((p) => {
-                        const v = Math.round(maxVal * p);
-                        return { val: v, y: getY(v), label: formatRupiah(v) };
-                      });
-
-                      return (
-                        <div className="relative w-full overflow-x-auto pt-2">
-                          <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-auto min-w-[650px] overflow-visible">
-                            {/* Horizontal Grid lines */}
-                            {yTicks.map((t, idx) => (
-                              <g key={idx}>
-                                <line
-                                  x1={padL}
-                                  y1={t.y}
-                                  x2={svgW - padR}
-                                  y2={t.y}
-                                  stroke="#f1f5f9"
-                                  strokeDasharray="4 4"
-                                  strokeWidth="1"
-                                />
-                                <text
-                                  x={padL - 10}
-                                  y={t.y + 4}
-                                  textAnchor="end"
-                                  fontSize="10"
-                                  fill="#94a3b8"
-                                  fontFamily="monospace"
-                                >
-                                  {t.label}
-                                </text>
-                              </g>
-                            ))}
-
-                            {/* Shaded Projection Area Band */}
-                            <polygon points={projPolygonPoints} fill="#f97316" fillOpacity="0.10" />
-
-                            {/* Target Line (Green dashed) */}
-                            <path
-                              d={targetPathD}
-                              fill="none"
-                              stroke="#10b981"
-                              strokeWidth="2"
-                              strokeDasharray="5 4"
-                            />
-
-                            {/* Projection Line (Amber dotted) */}
-                            <path
-                              d={projPathD}
-                              fill="none"
-                              stroke="#f97316"
-                              strokeWidth="1.8"
-                              strokeDasharray="3 3"
-                            />
-
-                            {/* Actual Revenue Line (Deep Blue solid) */}
-                            <path d={revPathD} fill="none" stroke="#2563eb" strokeWidth="2.5" />
-
-                            {/* Data points markers on Actual Revenue */}
-                            {revCoords.map((c: any, i: number) => (
-                              <g key={i} className="group cursor-pointer">
-                                <circle
-                                  cx={c.x}
-                                  cy={c.y}
-                                  r="4"
-                                  fill="#2563eb"
-                                  stroke="#ffffff"
-                                  strokeWidth="2"
-                                  className="transition-transform duration-150 hover:scale-125"
-                                />
-                                <title>{`${c.label}: Penjualan ${formatRupiah(c.val)} | Target ${formatRupiah(
-                                  c.target
-                                )} | Proyeksi ${formatRupiah(c.projection)}`}</title>
-                              </g>
-                            ))}
-
-                            {/* X-axis date labels */}
-                            {revCoords
-                              .filter((_: any, i: number) =>
-                                count <= 7 ? true : i % Math.ceil(count / 7) === 0 || i === count - 1
-                              )
-                              .map((c: any, i: number) => (
-                                <text
-                                  key={i}
-                                  x={c.x}
-                                  y={svgH - 10}
-                                  textAnchor="middle"
-                                  fontSize="10"
-                                  fill="#64748b"
-                                  fontWeight="600"
-                                >
-                                  {c.label}
-                                </text>
-                              ))}
-                          </svg>
-
-                          {/* Chart Legend */}
-                          <div className="flex flex-wrap items-center justify-center gap-6 mt-4 pt-3 border-t border-slate-100 text-xs font-semibold text-slate-600">
-                            <div className="flex items-center gap-2">
-                              <span className="w-3.5 h-1 bg-blue-600 rounded"></span>
-                              <span>Omset Riil (Actual Revenue)</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-3.5 h-1 bg-emerald-500 rounded border-dashed border-t-2 border-emerald-500"></span>
-                              <span>Target Perusahaan</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-3.5 h-3 bg-amber-500/20 border border-amber-500/70 rounded-xs"></span>
-                              <span>Band Proyeksi Tren</span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    {financeChartSubTab === "timeline" && <RevenueTimelineChart timeline={financeData?.timeline || []} forecast={financeData?.forecast} />}
+                    {financeChartSubTab === "seasonality" && <SeasonalityChart forecast={financeData?.forecast} />}
+                    {financeChartSubTab === "accuracy" && <ForecastAccuracyChart forecast={financeData?.forecast} />}
                   </div>
 
                   {/* 2-Column Details: Best Selling Menu & Outlet Contribution */}
@@ -4226,25 +4081,63 @@ export default function AdminDashboardPage() {
                     </div>
 
                     {(() => {
-                      const { pagedItems, total, needsScroll } = paginateList(financeData?.timeline || [], "timeline");
+                      const opsOf = (d: any) => (d.outflow || 0) - (d.hpp || 0) - (d.biangWaste || 0) - (d.onlineCost || 0);
+                      const netOf = (d: any) => (d.inflow || d.revenue || 0) - (d.outflow || 0);
+                      const sortValue: Record<string, (d: any) => number | string> = {
+                        date: (d) => d.date,
+                        inflow: (d) => d.inflow || d.revenue || 0,
+                        hpp: (d) => d.hpp || 0,
+                        biang: (d) => d.biangWaste || 0,
+                        online: (d) => d.onlineCost || 0,
+                        ops: opsOf,
+                        net: netOf,
+                      };
+                      const baseTimeline: any[] = financeData?.timeline || [];
+                      const sortedTimeline =
+                        timelineSort && sortValue[timelineSort.key]
+                          ? [...baseTimeline].sort((a, b) => {
+                              const va = sortValue[timelineSort.key](a);
+                              const vb = sortValue[timelineSort.key](b);
+                              const c = va < vb ? -1 : va > vb ? 1 : 0;
+                              return timelineSort.dir === "asc" ? c : -c;
+                            })
+                          : baseTimeline;
+                      const toggleSort = (key: string) =>
+                        setTimelineSort((cur) => (cur?.key === key ? { key, dir: cur.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
+                      const sortTh = (key: string, label: string, align: "left" | "right" | "center", title?: string) => (
+                        <th
+                          className={`py-2.5 px-3 text-${align} cursor-pointer select-none hover:text-slate-800 transition`}
+                          title={title ? `${title} (klik untuk mengurutkan)` : "Klik untuk mengurutkan"}
+                          aria-sort={timelineSort?.key === key ? (timelineSort.dir === "asc" ? "ascending" : "descending") : "none"}
+                          onClick={() => toggleSort(key)}
+                        >
+                          {label}
+                          <span className={`ml-1 text-[9px] ${timelineSort?.key === key ? "text-emerald-700" : "text-slate-300"}`}>
+                            {timelineSort?.key === key ? (timelineSort.dir === "asc" ? "▲" : "▼") : "↕"}
+                          </span>
+                        </th>
+                      );
+                      const { pagedItems, total, needsScroll } = paginateList(sortedTimeline, "timeline");
                       return (
                         <>
                           <div className={`overflow-x-auto ${needsScroll ? "max-h-[600px] overflow-y-auto border border-slate-200 rounded-xl" : ""}`}>
                             <table className="w-full text-left border-collapse text-xs">
                               <thead className={needsScroll ? "sticky top-0 z-10 bg-slate-50 shadow-2xs" : ""}>
                                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
-                                  <th className="py-2.5 px-3">Tanggal</th>
-                                  <th className="py-2.5 px-3 text-right">Kas Masuk (Inflow)</th>
-                                  <th className="py-2.5 px-3 text-right">HPP Bahan Baku</th>
-                                  <th className="py-2.5 px-3 text-right">Kas Keluar (Ops)</th>
-                                  <th className="py-2.5 px-3 text-right">Arus Kas Bersih (Net)</th>
-                                  <th className="py-2.5 px-3 text-center">Status Arus Kas</th>
+                                  {sortTh("date", "Tanggal", "left")}
+                                  {sortTh("inflow", "Kas Masuk (Inflow)", "right")}
+                                  {sortTh("hpp", "HPP Bahan Baku", "right", "HPP penuh per cup, termasuk es batu, kemasan & air")}
+                                  {sortTh("biang", "Biang Dibuang", "right")}
+                                  {sortTh("online", "Potongan Online", "right", "Potongan komisi platform (GoFood/GrabFood/ShopeeFood) dari pesanan online, ditambah biaya pesanan online yang dibatalkan")}
+                                  {sortTh("ops", "Kas Keluar (Ops)", "right", "Pengeluaran harian (tanpa belanja es batu, air galon, gula & kemasan) + biaya tetap harian")}
+                                  {sortTh("net", "Arus Kas Bersih (Net)", "right")}
+                                  {sortTh("net", "Status Arus Kas", "center", "Diurutkan menurut Arus Kas Bersih")}
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 font-mono">
                                 {pagedItems.length === 0 ? (
                                   <tr>
-                                    <td colSpan={6} className="py-8 text-center text-slate-400 font-sans">
+                                    <td colSpan={8} className="py-8 text-center text-slate-400 font-sans">
                                       Belum ada riwayat pergerakan kas di periode ini
                                     </td>
                                   </tr>
@@ -4265,8 +4158,14 @@ export default function AdminDashboardPage() {
                                         <td className="py-2.5 px-3 text-right font-bold text-amber-600">
                                           {d.hpp > 0 ? `-${formatRupiah(d.hpp)}` : "Rp 0"}
                                         </td>
+                                        <td className="py-2.5 px-3 text-right font-bold text-orange-600">
+                                          {d.biangWaste > 0 ? `-${formatRupiah(d.biangWaste)}` : "Rp 0"}
+                                        </td>
+                                        <td className="py-2.5 px-3 text-right font-bold text-purple-600">
+                                          {d.onlineCost > 0 ? `-${formatRupiah(d.onlineCost)}` : "Rp 0"}
+                                        </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-rose-600">
-                                          {(d.outflow || 0) - (d.hpp || 0) > 0 ? `-${formatRupiah((d.outflow || 0) - (d.hpp || 0))}` : "Rp 0"}
+                                          {(d.outflow || 0) - (d.hpp || 0) - (d.biangWaste || 0) - (d.onlineCost || 0) > 0 ? `-${formatRupiah((d.outflow || 0) - (d.hpp || 0) - (d.biangWaste || 0) - (d.onlineCost || 0))}` : "Rp 0"}
                                         </td>
                                         <td
                                           className={`py-2.5 px-3 text-right font-black ${net >= 0 ? "text-emerald-700" : "text-rose-600"
@@ -5123,6 +5022,9 @@ export default function AdminDashboardPage() {
                           <button
                             onClick={() => {
                               setExpenseMessage(null);
+                              setEditingExpenseId(null);
+                              setExpenseForm({ outletId: "all", category: "operasional", description: "", amount: "" });
+                              setExpenseSource("cash_kedai");
                               setIsAddExpenseOpen(true);
                             }}
                             className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
@@ -5178,7 +5080,14 @@ export default function AdminDashboardPage() {
                                         <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
                                           {formatRupiah(e.amount)}
                                         </td>
-                                        <td className="py-2.5 px-3 text-center">
+                                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                          <button
+                                            onClick={() => handleEditExpense(e)}
+                                            className="p-1 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition"
+                                            title="Edit Biaya (kategori, deskripsi, nominal)"
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                          </button>
                                           <button
                                             onClick={() => handleDeleteExpense(e.id)}
                                             className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
@@ -8159,7 +8068,7 @@ export default function AdminDashboardPage() {
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">1. Prediksi Kebutuhan Order (Basis 14 Hari Terakhir)</h3>
                   <p className="text-[11px] text-slate-500">
-                    Target buffer stok gudang: 14 hari pemakaian + batas aman (reorder threshold).
+                    Pemakaian/hari = total keluar Gudang Pusat ke kedai (restock) 14 hari terakhir ÷ 14. PERLU ORDER jika estimasi habis &lt; 10 hari atau stok di bawah batas khusus. Rekomendasi order = kebutuhan 14 hari − stok gudang.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -10133,13 +10042,13 @@ export default function AdminDashboardPage() {
                         >
                           <option value="" disabled>-- Pilih Dropdown Standar --</option>
                           <option value="cup">🥤 Cup ({selectedHppProduct?.name?.toLowerCase()?.includes("reguler") ? "Reguler" : "22 oz Poci"})</option>
-                          <option value="gula">🍯 Gula Pasir Rose Brand</option>
-                          <option value="teh">🫖 Poci Jasmine Kantong</option>
+                          <option value="gula">🍯 Gula Cair (Syrup Gula)</option>
+                          <option value="teh">🫖 Biang Teh</option>
                           <option value="sedotan">🥤 Sedotan Poci Single Wrap</option>
                           <option value="seal">🏷️ Plastik Seal Kecil</option>
                           <option value="air">💧 Estimasi Air Galon</option>
                           <option value="es">🧊 Estimasi Es Batu Kristal</option>
-                          <option value="plastik">🛍️ Estimasi Kantong Plastik Cup</option>
+                          <option value="plastik">🛍️ Plastik kresek</option>
                           <option value="sachet">📦 Sachet / Poci Mix Perasa</option>
                           <option value="custom">✏️ Custom (Manual)</option>
                         </select>
@@ -11044,10 +10953,10 @@ export default function AdminDashboardPage() {
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
                 <CreditCard className="w-5 h-5 text-emerald-700" />
-                Catat Pengeluaran Operasional / Kas Keluar
+                {editingExpenseId ? "Edit Pengeluaran" : "Catat Pengeluaran Operasional / Kas Keluar"}
               </h3>
               <button
-                onClick={() => setIsAddExpenseOpen(false)}
+                onClick={() => { setIsAddExpenseOpen(false); setEditingExpenseId(null); }}
                 className="text-slate-400 hover:text-slate-600 font-bold"
               >
                 ✕
@@ -11084,10 +10993,15 @@ export default function AdminDashboardPage() {
                 >
                   <option value="operasional">Operasional Rutin</option>
                   <option value="es_batu">Bahan Pembantu (Es Batu Kristal)</option>
+                  <option value="air_galon">Air Galon (sudah di HPP)</option>
+                  <option value="gula">Gula Pasir (sudah di HPP)</option>
                   <option value="kemasan">Kemasan &amp; Kantong Kresek / Sedotan</option>
                   <option value="transportasi">Logistik &amp; Transportasi Bahan</option>
                   <option value="utilitas">Listrik, Air &amp; Sewa</option>
                   <option value="lainnya">Biaya Lain-lain</option>
+                  {!["operasional", "es_batu", "air_galon", "gula", "kemasan", "transportasi", "utilitas", "lainnya"].includes(expenseForm.category) && (
+                    <option value={expenseForm.category}>{expenseForm.category}</option>
+                  )}
                 </select>
               </div>
 
@@ -11139,7 +11053,7 @@ export default function AdminDashboardPage() {
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddExpenseOpen(false)}
+                  onClick={() => { setIsAddExpenseOpen(false); setEditingExpenseId(null); }}
                   className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs"
                 >
                   Batal
@@ -11149,7 +11063,7 @@ export default function AdminDashboardPage() {
                   disabled={expenseLoading}
                   className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md transition"
                 >
-                  {expenseLoading ? "Menyimpan..." : "Simpan Biaya"}
+                  {expenseLoading ? "Menyimpan..." : editingExpenseId ? "Simpan Perubahan" : "Simpan Biaya"}
                 </button>
               </div>
             </form>
