@@ -395,6 +395,8 @@ export default function AdminDashboardPage() {
     description: "",
     amount: "",
   });
+  const [timelineSort, setTimelineSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [expenseLoading, setExpenseLoading] = useState<boolean>(false);
   const [expenseMessage, setExpenseMessage] = useState<string | null>(null);
 
@@ -627,11 +629,6 @@ export default function AdminDashboardPage() {
     return null;
   };
 
-  const getDefaultHppTemplate = (product: any): HppComponentItem[] => {
-    const isReg = product.name?.toLowerCase().includes("reguler");
-    const pNameLower = product.name?.toLowerCase() || "";
-    const isCoffeeMenu =
-      pNameLower.includes("aren latte") ||
   const HPP_EXTRAS: HppComponentItem[] = [
     { name: "Sedotan Poci Single Wrap", cost: 93 },
     { name: "Plastik Seal Kecil", cost: 100 },
@@ -639,6 +636,11 @@ export default function AdminDashboardPage() {
     { name: "Plastik kresek", cost: 68 },
   ];
 
+  const getDefaultHppTemplate = (product: any): HppComponentItem[] => {
+    const isReg = product.name?.toLowerCase().includes("reguler");
+    const pNameLower = product.name?.toLowerCase() || "";
+    const isCoffeeMenu =
+      pNameLower.includes("aren latte") ||
       pNameLower.includes("coconut latte") ||
       pNameLower.includes("kopi") ||
       pNameLower.includes("coffee");
@@ -648,12 +650,12 @@ export default function AdminDashboardPage() {
         ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (180ml)", cost: 202 }]),
         { name: "Gula Cair (40ml)", cost: 484 },
         { name: "Cup Es Teh Reguler Poci", cost: 600 },
+        ...HPP_EXTRAS,
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
         items.push({ name: "Poci Mix Milk Tea 15g", cost: 1500 });
       } else {
-        ...HPP_EXTRAS,
         const mix = getProductMixInfo(pNameLower);
         if (mix) {
           items.push({ name: mix.name, cost: mix.cost });
@@ -665,12 +667,12 @@ export default function AdminDashboardPage() {
         ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (200ml)", cost: 224 }]),
         { name: "Gula Cair (50ml)", cost: 606 },
         { name: "Cup Es Teh 22 oz Poci", cost: 800 },
+        ...HPP_EXTRAS,
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
         items.push({ name: "Poci Mix Milk Tea 15g", cost: 1500 });
       } else {
-        ...HPP_EXTRAS,
         const mix = getProductMixInfo(pNameLower);
         if (mix) {
           items.push({ name: mix.name, cost: mix.cost });
@@ -959,7 +961,8 @@ export default function AdminDashboardPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "add_expense",
+          action: editingExpenseId ? "update_expense" : "add_expense",
+          expenseId: editingExpenseId,
           outletId: expenseForm.outletId,
           category: expenseSource === "bank" ? `[BANK] ${expenseForm.category}` : expenseForm.category,
           description: expenseForm.description,
@@ -969,6 +972,7 @@ export default function AdminDashboardPage() {
       const json = await res.json();
       if (res.ok) {
         setIsAddExpenseOpen(false);
+        setEditingExpenseId(null);
         setExpenseForm({ outletId: "all", category: "operasional", description: "", amount: "" });
         setExpenseSource("cash_kedai");
         loadFinancialReport(financeOutlet, financePeriod);
@@ -980,6 +984,20 @@ export default function AdminDashboardPage() {
     } finally {
       setExpenseLoading(false);
     }
+  };
+
+  const handleEditExpense = (exp: any) => {
+    const isBank = /^\[BANK\]\s*/i.test(exp.category || "");
+    setEditingExpenseId(exp.id);
+    setExpenseSource(isBank ? "bank" : "cash_kedai");
+    setExpenseForm({
+      outletId: exp.outlet_id || "all",
+      category: String(exp.category || "operasional").replace(/^\[BANK\]\s*/i, ""),
+      description: exp.description || "",
+      amount: String(exp.amount ?? ""),
+    });
+    setExpenseMessage(null);
+    setIsAddExpenseOpen(true);
   };
 
   const handleDeleteExpense = async (expenseId: string) => {
@@ -3352,6 +3370,9 @@ export default function AdminDashboardPage() {
                   <button
                     onClick={() => {
                       setExpenseMessage(null);
+                      setEditingExpenseId(null);
+                      setExpenseForm({ outletId: "all", category: "operasional", description: "", amount: "" });
+                      setExpenseSource("cash_kedai");
                       setIsAddExpenseOpen(true);
                     }}
                     className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
@@ -4060,25 +4081,63 @@ export default function AdminDashboardPage() {
                     </div>
 
                     {(() => {
-                      const { pagedItems, total, needsScroll } = paginateList(financeData?.timeline || [], "timeline");
+                      const opsOf = (d: any) => (d.outflow || 0) - (d.hpp || 0) - (d.biangWaste || 0) - (d.onlineCost || 0);
+                      const netOf = (d: any) => (d.inflow || d.revenue || 0) - (d.outflow || 0);
+                      const sortValue: Record<string, (d: any) => number | string> = {
+                        date: (d) => d.date,
+                        inflow: (d) => d.inflow || d.revenue || 0,
+                        hpp: (d) => d.hpp || 0,
+                        biang: (d) => d.biangWaste || 0,
+                        online: (d) => d.onlineCost || 0,
+                        ops: opsOf,
+                        net: netOf,
+                      };
+                      const baseTimeline: any[] = financeData?.timeline || [];
+                      const sortedTimeline =
+                        timelineSort && sortValue[timelineSort.key]
+                          ? [...baseTimeline].sort((a, b) => {
+                              const va = sortValue[timelineSort.key](a);
+                              const vb = sortValue[timelineSort.key](b);
+                              const c = va < vb ? -1 : va > vb ? 1 : 0;
+                              return timelineSort.dir === "asc" ? c : -c;
+                            })
+                          : baseTimeline;
+                      const toggleSort = (key: string) =>
+                        setTimelineSort((cur) => (cur?.key === key ? { key, dir: cur.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
+                      const sortTh = (key: string, label: string, align: "left" | "right" | "center", title?: string) => (
+                        <th
+                          className={`py-2.5 px-3 text-${align} cursor-pointer select-none hover:text-slate-800 transition`}
+                          title={title ? `${title} (klik untuk mengurutkan)` : "Klik untuk mengurutkan"}
+                          aria-sort={timelineSort?.key === key ? (timelineSort.dir === "asc" ? "ascending" : "descending") : "none"}
+                          onClick={() => toggleSort(key)}
+                        >
+                          {label}
+                          <span className={`ml-1 text-[9px] ${timelineSort?.key === key ? "text-emerald-700" : "text-slate-300"}`}>
+                            {timelineSort?.key === key ? (timelineSort.dir === "asc" ? "▲" : "▼") : "↕"}
+                          </span>
+                        </th>
+                      );
+                      const { pagedItems, total, needsScroll } = paginateList(sortedTimeline, "timeline");
                       return (
                         <>
                           <div className={`overflow-x-auto ${needsScroll ? "max-h-[600px] overflow-y-auto border border-slate-200 rounded-xl" : ""}`}>
                             <table className="w-full text-left border-collapse text-xs">
                               <thead className={needsScroll ? "sticky top-0 z-10 bg-slate-50 shadow-2xs" : ""}>
                                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
-                                  <th className="py-2.5 px-3">Tanggal</th>
-                                  <th className="py-2.5 px-3 text-right">Kas Masuk (Inflow)</th>
-                                  <th className="py-2.5 px-3 text-right">HPP Bahan Baku</th>
-                                  <th className="py-2.5 px-3 text-right">Kas Keluar (Ops)</th>
-                                  <th className="py-2.5 px-3 text-right">Arus Kas Bersih (Net)</th>
-                                  <th className="py-2.5 px-3 text-center">Status Arus Kas</th>
+                                  {sortTh("date", "Tanggal", "left")}
+                                  {sortTh("inflow", "Kas Masuk (Inflow)", "right")}
+                                  {sortTh("hpp", "HPP Bahan Baku", "right", "HPP penuh per cup, termasuk es batu, kemasan & air")}
+                                  {sortTh("biang", "Biang Dibuang", "right")}
+                                  {sortTh("online", "Potongan Online", "right", "Potongan komisi platform (GoFood/GrabFood/ShopeeFood) dari pesanan online, ditambah biaya pesanan online yang dibatalkan")}
+                                  {sortTh("ops", "Kas Keluar (Ops)", "right", "Pengeluaran harian (tanpa belanja es batu, air galon, gula & kemasan) + biaya tetap harian")}
+                                  {sortTh("net", "Arus Kas Bersih (Net)", "right")}
+                                  {sortTh("net", "Status Arus Kas", "center", "Diurutkan menurut Arus Kas Bersih")}
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 font-mono">
                                 {pagedItems.length === 0 ? (
                                   <tr>
-                                    <td colSpan={6} className="py-8 text-center text-slate-400 font-sans">
+                                    <td colSpan={8} className="py-8 text-center text-slate-400 font-sans">
                                       Belum ada riwayat pergerakan kas di periode ini
                                     </td>
                                   </tr>
@@ -4099,8 +4158,14 @@ export default function AdminDashboardPage() {
                                         <td className="py-2.5 px-3 text-right font-bold text-amber-600">
                                           {d.hpp > 0 ? `-${formatRupiah(d.hpp)}` : "Rp 0"}
                                         </td>
+                                        <td className="py-2.5 px-3 text-right font-bold text-orange-600">
+                                          {d.biangWaste > 0 ? `-${formatRupiah(d.biangWaste)}` : "Rp 0"}
+                                        </td>
+                                        <td className="py-2.5 px-3 text-right font-bold text-purple-600">
+                                          {d.onlineCost > 0 ? `-${formatRupiah(d.onlineCost)}` : "Rp 0"}
+                                        </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-rose-600">
-                                          {(d.outflow || 0) - (d.hpp || 0) > 0 ? `-${formatRupiah((d.outflow || 0) - (d.hpp || 0))}` : "Rp 0"}
+                                          {(d.outflow || 0) - (d.hpp || 0) - (d.biangWaste || 0) - (d.onlineCost || 0) > 0 ? `-${formatRupiah((d.outflow || 0) - (d.hpp || 0) - (d.biangWaste || 0) - (d.onlineCost || 0))}` : "Rp 0"}
                                         </td>
                                         <td
                                           className={`py-2.5 px-3 text-right font-black ${net >= 0 ? "text-emerald-700" : "text-rose-600"
@@ -4957,6 +5022,9 @@ export default function AdminDashboardPage() {
                           <button
                             onClick={() => {
                               setExpenseMessage(null);
+                              setEditingExpenseId(null);
+                              setExpenseForm({ outletId: "all", category: "operasional", description: "", amount: "" });
+                              setExpenseSource("cash_kedai");
                               setIsAddExpenseOpen(true);
                             }}
                             className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
@@ -5012,7 +5080,14 @@ export default function AdminDashboardPage() {
                                         <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
                                           {formatRupiah(e.amount)}
                                         </td>
-                                        <td className="py-2.5 px-3 text-center">
+                                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                          <button
+                                            onClick={() => handleEditExpense(e)}
+                                            className="p-1 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition"
+                                            title="Edit Biaya (kategori, deskripsi, nominal)"
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                          </button>
                                           <button
                                             onClick={() => handleDeleteExpense(e.id)}
                                             className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
@@ -10878,10 +10953,10 @@ export default function AdminDashboardPage() {
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
                 <CreditCard className="w-5 h-5 text-emerald-700" />
-                Catat Pengeluaran Operasional / Kas Keluar
+                {editingExpenseId ? "Edit Pengeluaran" : "Catat Pengeluaran Operasional / Kas Keluar"}
               </h3>
               <button
-                onClick={() => setIsAddExpenseOpen(false)}
+                onClick={() => { setIsAddExpenseOpen(false); setEditingExpenseId(null); }}
                 className="text-slate-400 hover:text-slate-600 font-bold"
               >
                 ✕
@@ -10918,10 +10993,15 @@ export default function AdminDashboardPage() {
                 >
                   <option value="operasional">Operasional Rutin</option>
                   <option value="es_batu">Bahan Pembantu (Es Batu Kristal)</option>
+                  <option value="air_galon">Air Galon (sudah di HPP)</option>
+                  <option value="gula">Gula Pasir (sudah di HPP)</option>
                   <option value="kemasan">Kemasan &amp; Kantong Kresek / Sedotan</option>
                   <option value="transportasi">Logistik &amp; Transportasi Bahan</option>
                   <option value="utilitas">Listrik, Air &amp; Sewa</option>
                   <option value="lainnya">Biaya Lain-lain</option>
+                  {!["operasional", "es_batu", "air_galon", "gula", "kemasan", "transportasi", "utilitas", "lainnya"].includes(expenseForm.category) && (
+                    <option value={expenseForm.category}>{expenseForm.category}</option>
+                  )}
                 </select>
               </div>
 
@@ -10973,7 +11053,7 @@ export default function AdminDashboardPage() {
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddExpenseOpen(false)}
+                  onClick={() => { setIsAddExpenseOpen(false); setEditingExpenseId(null); }}
                   className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs"
                 >
                   Batal
@@ -10983,7 +11063,7 @@ export default function AdminDashboardPage() {
                   disabled={expenseLoading}
                   className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md transition"
                 >
-                  {expenseLoading ? "Menyimpan..." : "Simpan Biaya"}
+                  {expenseLoading ? "Menyimpan..." : editingExpenseId ? "Simpan Perubahan" : "Simpan Biaya"}
                 </button>
               </div>
             </form>

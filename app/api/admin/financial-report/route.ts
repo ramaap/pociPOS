@@ -16,6 +16,7 @@ import { buildRingkasan } from "@/lib/finance/ringkasan";
 import { timelineWindow } from "@/lib/finance/period";
 import { aggregateOnline, onlineCostByDay } from "@/lib/online/report";
 import { buildForecast, type ForecastDTO } from "@/lib/finance/forecast";
+import { isHppCoveredExpense, BIANG_WASTE_RP_PER_ML } from "@/lib/finance/cash-hpp";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -116,9 +117,9 @@ function itemUnitHPP(item: HppItem): number {
   return hpp;
 }
 
+
 export async function GET(req: Request) {
   try {
-
     const { searchParams } = new URL(req.url);
     const outletId = searchParams.get("outletId") || "all";
     const period = searchParams.get("period") || "30d"; // Default 30d seperti di referensi
@@ -615,6 +616,24 @@ export async function GET(req: Request) {
       where: outletId !== "all" ? { outlet_id: outletId } : {},
     });
     const totalEmployeeDebt = shiftClosings.reduce((acc, curr) => acc + (curr.employee_debt || 0), 0);
+    const biangWasteByDay = new Map<string, number>();
+    for (const c of shiftClosings) {
+      const ds = wibDateStr(new Date(c.created_at));
+      biangWasteByDay.set(ds, (biangWasteByDay.get(ds) || 0) + (c.actual_liquid_ml || 0) * BIANG_WASTE_RP_PER_ML);
+    }
+    // Total periode untuk kartu Arus Kas: sama dengan aturan tabel harian
+    // (belanja yang sudah ada di HPP dikeluarkan, biang dibuang ditambahkan).
+    const coveredExpenseTotal = operationalExpensesList.filter((e) => isHppCoveredExpense(e.category)).reduce((a, e) => a + e.amount, 0);
+    const biangWasteTotal = Math.round(
+      shiftClosings
+        .filter((c) => {
+          const t = new Date(c.created_at);
+          return t >= effectiveOpStart && (!dateFilter?.lte || t <= dateFilter.lte);
+        })
+        .reduce((a, c) => a + (c.actual_liquid_ml || 0) * BIANG_WASTE_RP_PER_ML, 0)
+    );
+    const cashVariableOutflow = totalVariableExpenses - coveredExpenseTotal + biangWasteTotal;
+    const cashTotalOutflow = cashVariableOutflow + totalFixedExpenses + Math.round(totalHPP);
 
     // 6b. Query Modal Awal, Aset Tetap (CAPEX), dan Pengeluaran Riset & RnD
     const allCapitals = await prisma.initialCapital.findMany({
@@ -731,6 +750,8 @@ export async function GET(req: Request) {
       hpp: number;
       inflow: number;
       outflow: number;
+      biangWaste: number;
+      onlineCost: number;
       netCash: number;
       target: number;
       projection: number;
@@ -766,17 +787,20 @@ export async function GET(req: Request) {
         return txDate === dayStr;
       });
 
-      // Hitung pengeluaran operasional variabel di hari tersebut (>= 1 Des)
+      // Hitung pengeluaran operasional variabel di hari tersebut (>= 1 Des).
+      // Belanja es batu, air galon & kemasan tidak dihitung: biayanya sudah ada di HPP per cup.
       const dayExps = operationalExpensesList.filter((e) => {
         const expDate = toWibDateStr(e.date);
-        return expDate === dayStr;
+        return expDate === dayStr && !isHppCoveredExpense(e.category);
       });
 
       const dayRev = dayTxs.reduce((s, t) => s + t.total_amount, 0);
       const dayExpAmount = dayExps.reduce((s, e) => s + e.amount, 0);
       const effectiveFixedRate = dayStr >= LAUNCH_START_STR ? Math.round(fixedCostForDay(dayStr)) : 0;
-      const dayHPP = Math.round(hppByDay.get(dayStr) || 0); // HPP riil dari item terjual hari itu
-      const dayTotalOutflow = dayExpAmount + effectiveFixedRate + dayHPP + Math.round(onlineCostDaily.get(dayStr) || 0);
+      const dayHPP = Math.round(hppByDay.get(dayStr) || 0); // HPP riil dari item terjual hari itu (penuh, termasuk es batu, kemasan, air)
+      const dayBiangWaste = Math.round(biangWasteByDay.get(dayStr) || 0); // sisa biang dibuang saat closing × Rp1,12
+      const dayOnlineCost = Math.round(onlineCostDaily.get(dayStr) || 0); // potongan platform + waste pesanan online batal
+      const dayTotalOutflow = dayExpAmount + effectiveFixedRate + dayHPP + dayBiangWaste + dayOnlineCost;
       const dayCOGS = dayHPP;
       const dayNet = dayRev - dayTotalOutflow; // Kas Masuk - Total Kas Keluar Riil (Variabel + Tetap + HPP)
 
@@ -793,6 +817,8 @@ export async function GET(req: Request) {
         hpp: dayHPP,
         inflow: dayRev,
         outflow: dayTotalOutflow,
+        biangWaste: dayBiangWaste,
+        onlineCost: dayOnlineCost,
         netCash: dayNet,
         target: dayTargetVal,
         projection: dayProj,
@@ -800,32 +826,6 @@ export async function GET(req: Request) {
       });
     }
 
-    // 9. Target & Gap Calculation
-    const targetTotal = opDayStrs.reduce((sum, ds) => sum + targetForDay(ds), 0);
-    const gapVsTargetPercent =
-      targetTotal > 0 ? (((totalRevenue - targetTotal) / targetTotal) * 100).toFixed(1) : "0.0";
-    const isAboveTarget = Number(gapVsTargetPercent) >= 0;
-
-    // Breakdown Pengeluaran Kas Keluar per Kategori
-    const categoryBreakdownMap: Record<string, { label: string; amount: number; count: number; color: string; icon: string }> = {
-      es_batu: { label: "Es Batu Kristal", amount: 0, count: 0, color: "bg-sky-500", icon: "🧊" },
-      gas: { label: "Gas LPG", amount: 0, count: 0, color: "bg-orange-500", icon: "🔥" },
-      air_galon: { label: "Air Galon Mineral", amount: 0, count: 0, color: "bg-blue-500", icon: "💧" },
-      kemasan: { label: "Kemasan & Sedotan", amount: 0, count: 0, color: "bg-emerald-500", icon: "🥤" },
-      kebersihan: { label: "Kebersihan & Tissue", amount: 0, count: 0, color: "bg-purple-500", icon: "🧹" },
-      operasional: { label: "Operasional Toko", amount: 0, count: 0, color: "bg-amber-500", icon: "🏢" },
-      beban_tetap: { label: "Beban Tetap Bulanan", amount: totalFixedCostProrated, count: activeFixedCostsBreakdown.length, color: "bg-indigo-500", icon: "🏢" },
-      lainnya: { label: "Biaya Lain-lain", amount: 0, count: 0, color: "bg-slate-500", icon: "📦" },
-      // Baris virtual (tidak di DB): sudah termasuk di totalVariableExpenses.
-      potongan_platform: { label: "Potongan Platform Online", amount: Math.round(channels.online.cut), count: channels.online.orders, color: "bg-rose-500", icon: "📱" },
-      waste_online: { label: "Waste Online Batal", amount: Math.round(channels.wasteOnline.hpp + channels.wasteOnline.packagingCost), count: channels.wasteOnline.orders, color: "bg-red-700", icon: "🗑️" },
-    };
-
-    for (const exp of operationalExpensesList) {
-      const cat = exp.category || "operasional";
-      if (!categoryBreakdownMap[cat]) {
-        categoryBreakdownMap[cat] = { label: cat, amount: 0, count: 0, color: "bg-slate-500", icon: "💸" };
-      }
     // 8b. Forecast omzet: riwayat sejak launch (tidak terikat periode), gagal = null, laporan tetap jalan
     let forecast: (Omit<ForecastDTO, "accuracy" | "future"> & {
       accuracy: ForecastDTO["accuracy"] & { days: (ForecastDTO["accuracy"]["days"][number] & { label: string })[] };
@@ -871,6 +871,32 @@ export async function GET(req: Request) {
       console.error("forecast", e);
     }
 
+    // 9. Target & Gap Calculation
+    const targetTotal = opDayStrs.reduce((sum, ds) => sum + targetForDay(ds), 0);
+    const gapVsTargetPercent =
+      targetTotal > 0 ? (((totalRevenue - targetTotal) / targetTotal) * 100).toFixed(1) : "0.0";
+    const isAboveTarget = Number(gapVsTargetPercent) >= 0;
+
+    // Breakdown Pengeluaran Kas Keluar per Kategori
+    const categoryBreakdownMap: Record<string, { label: string; amount: number; count: number; color: string; icon: string }> = {
+      es_batu: { label: "Es Batu Kristal", amount: 0, count: 0, color: "bg-sky-500", icon: "🧊" },
+      gas: { label: "Gas LPG", amount: 0, count: 0, color: "bg-orange-500", icon: "🔥" },
+      air_galon: { label: "Air Galon Mineral", amount: 0, count: 0, color: "bg-blue-500", icon: "💧" },
+      kemasan: { label: "Kemasan & Sedotan", amount: 0, count: 0, color: "bg-emerald-500", icon: "🥤" },
+      kebersihan: { label: "Kebersihan & Tissue", amount: 0, count: 0, color: "bg-purple-500", icon: "🧹" },
+      operasional: { label: "Operasional Toko", amount: 0, count: 0, color: "bg-amber-500", icon: "🏢" },
+      beban_tetap: { label: "Beban Tetap Bulanan", amount: totalFixedCostProrated, count: activeFixedCostsBreakdown.length, color: "bg-indigo-500", icon: "🏢" },
+      lainnya: { label: "Biaya Lain-lain", amount: 0, count: 0, color: "bg-slate-500", icon: "📦" },
+      // Baris virtual (tidak di DB): sudah termasuk di totalVariableExpenses.
+      potongan_platform: { label: "Potongan Platform Online", amount: Math.round(channels.online.cut), count: channels.online.orders, color: "bg-rose-500", icon: "📱" },
+      waste_online: { label: "Waste Online Batal", amount: Math.round(channels.wasteOnline.hpp + channels.wasteOnline.packagingCost), count: channels.wasteOnline.orders, color: "bg-red-700", icon: "🗑️" },
+    };
+
+    for (const exp of operationalExpensesList) {
+      const cat = exp.category || "operasional";
+      if (!categoryBreakdownMap[cat]) {
+        categoryBreakdownMap[cat] = { label: cat, amount: 0, count: 0, color: "bg-slate-500", icon: "💸" };
+      }
       categoryBreakdownMap[cat].amount += exp.amount;
       categoryBreakdownMap[cat].count += 1;
     }
@@ -890,8 +916,10 @@ export async function GET(req: Request) {
     const netMarginPercent = totalRevenue > 0 ? Number(((netProfit / totalRevenue) * 100).toFixed(1)) : 0;
 
     let aiInsightText = `Arus kas mencatat gross margin ${grossMarginPercent}% dan net margin ${netMarginPercent}%. Varian "${topMenu}" memimpin kontribusi penjualan. `;
-    if (netProfit < 0) {
-      aiInsightText = `⚠️ Terdeteksi rugi bersih sebesar Rp ${Math.abs(netProfit).toLocaleString("id-ID")} karena beban operasional & beban tetap bulanan (Rp ${totalAllExpenses.toLocaleString("id-ID")}) melampaui laba kotor. Tingkatkan volume penjualan cup harian untuk mencapai break-even.`;
+    const opNetProfit = netProfit + coveredExpenseTotal - biangWasteTotal;
+    const opExpenses = totalAllExpenses - coveredExpenseTotal + biangWasteTotal;
+    if (opNetProfit < 0) {
+      aiInsightText = `⚠️ Terdeteksi rugi bersih sebesar Rp ${Math.abs(opNetProfit).toLocaleString("id-ID")} karena beban operasional & beban tetap bulanan (Rp ${opExpenses.toLocaleString("id-ID")}) melampaui laba kotor. Tingkatkan volume penjualan cup harian untuk mencapai break-even.`;
     } else if (qrisRatio >= 50) {
       aiInsightText += `Penerimaan QRIS (${qrisRatio}%) sangat dominan dan meminimalisir risiko selisih kas fisik di kedai. Cadangan likuiditas aman setelah dialokasikan untuk beban tetap bulanan.`;
     } else {
@@ -1002,17 +1030,17 @@ export async function GET(req: Request) {
       fixedCostBreakdown: activeFixedCostsBreakdown,
       cashFlow: {
         totalInflow: totalRevenue,
-        totalOutflow: totalAllExpenses + Math.round(totalHPP), // sudah termasuk HPP agar sama dengan tabel harian
-        variableOutflow: totalVariableExpenses,
+        totalOutflow: cashTotalOutflow, // sama dengan tabel harian: HPP + biang dibuang + belanja (tanpa es batu/air/gula/kemasan) + beban tetap
+        variableOutflow: cashVariableOutflow,
         fixedOutflow: totalFixedExpenses,
         hppOutflow: Math.round(totalHPP),
-        netCashFlow: totalRevenue - totalAllExpenses - Math.round(totalHPP),
+        netCashFlow: totalRevenue - cashTotalOutflow,
         cashOnHand: cashRevenue,
         cashInBank: qrisRevenue,
         closingLiquidity: cashRevenue + qrisRevenue,
         burnRateDaily:
           operationalPeriodDays > 0
-            ? Math.round((totalVariableExpenses + totalHPP) / operationalPeriodDays + dailyFixedCostRate)
+            ? Math.round((cashVariableOutflow + totalHPP) / operationalPeriodDays + dailyFixedCostRate)
             : 0,
         categories: expenseCategories,
       },
@@ -1032,6 +1060,7 @@ export async function GET(req: Request) {
         timeline: timelineData,
       }),
       timeline: timelineData,
+      forecast,
       capitalSummary: {
         totalInitialCapital,
         totalCapitalAssets,
@@ -1060,7 +1089,6 @@ export async function GET(req: Request) {
         pasiva,
         totalPasiva: pasiva.totalPasiva,
         isBalanced: totalAktiva === pasiva.totalPasiva,
-      forecast,
       },
       expenses: expensesList,
       productSales,
@@ -1112,6 +1140,34 @@ export async function POST(req: Request) {
         success: true,
         message: `Pengeluaran "${newExpense.description}" (Rp ${newExpense.amount.toLocaleString("id-ID")}) berhasil dicatat.`,
         expense: newExpense,
+      });
+    }
+
+    // 1b. EDIT PENGELUARAN (koreksi kategori / deskripsi / nominal / kedai)
+    if (action === "update_expense") {
+      const { expenseId, outletId, category, description, amount } = body;
+
+      if (!expenseId) {
+        return NextResponse.json({ error: "expenseId wajib disertakan" }, { status: 400 });
+      }
+      if (!description || !String(description).trim() || !amount || Number(amount) <= 0) {
+        return NextResponse.json({ error: "Deskripsi dan jumlah biaya wajib diisi dengan angka positif" }, { status: 400 });
+      }
+
+      const updated = await prisma.expense.update({
+        where: { id: expenseId },
+        data: {
+          outlet_id: outletId && outletId !== "all" ? outletId : null,
+          category: category || "operasional",
+          description: String(description).trim(),
+          amount: Number(amount),
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Pengeluaran "${updated.description}" berhasil diperbarui.`,
+        expense: updated,
       });
     }
 
