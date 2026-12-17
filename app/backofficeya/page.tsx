@@ -629,20 +629,28 @@ export default function AdminDashboardPage() {
     const pNameLower = product.name?.toLowerCase() || "";
     const isCoffeeMenu =
       pNameLower.includes("aren latte") ||
+  const HPP_EXTRAS: HppComponentItem[] = [
+    { name: "Sedotan Poci Single Wrap", cost: 93 },
+    { name: "Plastik Seal Kecil", cost: 100 },
+    { name: "Estimasi Es Batu Kristal (250 g)", cost: 158 },
+    { name: "Plastik kresek", cost: 68 },
+  ];
+
       pNameLower.includes("coconut latte") ||
       pNameLower.includes("kopi") ||
       pNameLower.includes("coffee");
 
     if (isReg) {
       const items: HppComponentItem[] = [
-        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (180ml)", cost: 540 }]),
-        { name: "Gula Cair (40ml)", cost: 560 },
+        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (180ml)", cost: 202 }]),
+        { name: "Gula Cair (40ml)", cost: 484 },
         { name: "Cup Es Teh Reguler Poci", cost: 600 },
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
         items.push({ name: "Poci Mix Milk Tea 15g", cost: 1500 });
       } else {
+        ...HPP_EXTRAS,
         const mix = getProductMixInfo(pNameLower);
         if (mix) {
           items.push({ name: mix.name, cost: mix.cost });
@@ -651,14 +659,15 @@ export default function AdminDashboardPage() {
       return items;
     } else {
       const items: HppComponentItem[] = [
-        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (200ml)", cost: 600 }]),
-        { name: "Gula Cair (50ml)", cost: 700 },
+        ...(isCoffeeMenu ? [] : [{ name: "Biang Teh (200ml)", cost: 224 }]),
+        { name: "Gula Cair (50ml)", cost: 606 },
         { name: "Cup Es Teh 22 oz Poci", cost: 800 },
       ];
       if (pNameLower.includes("matcha")) {
         items.push({ name: "Poci Mix Matcha 12g", cost: 3000 });
         items.push({ name: "Poci Mix Milk Tea 15g", cost: 1500 });
       } else {
+        ...HPP_EXTRAS,
         const mix = getProductMixInfo(pNameLower);
         if (mix) {
           items.push({ name: mix.name, cost: mix.cost });
@@ -717,12 +726,12 @@ export default function AdminDashboardPage() {
         defaultCost = isReg ? 600 : 800;
         break;
       case "gula":
-        name = isReg ? "Gula Pasir Rose Brand (40ml)" : "Gula Pasir Rose Brand (1 kg)";
-        defaultCost = isReg ? 558 : 697;
+        name = isReg ? "Gula Cair (40ml)" : "Gula Cair (50ml)";
+        defaultCost = isReg ? 484 : 606;
         break;
       case "teh":
-        name = isReg ? "Poci Jasmine Kantong (180ml)" : "Poci Jasmine Kantong Jumbo";
-        defaultCost = isReg ? 170 : 188;
+        name = isReg ? "Biang Teh (180ml)" : "Biang Teh (200ml)";
+        defaultCost = isReg ? 202 : 224;
         break;
       case "sedotan":
         name = "Sedotan Poci Single Wrap";
@@ -730,19 +739,19 @@ export default function AdminDashboardPage() {
         break;
       case "seal":
         name = "Plastik Seal Kecil";
-        defaultCost = 200;
+        defaultCost = 100;
         break;
       case "air":
         name = isReg ? "Estimasi Air Galon" : "Estimasi Air Galon (8 liter)";
-        defaultCost = isReg ? 71 : 79;
+        defaultCost = 0;
         break;
       case "es":
-        name = isReg ? "Estimasi Es Batu Kristal" : "Estimasi Es Batu Kristal (250 g)";
-        defaultCost = isReg ? 250 : 300;
+        name = "Estimasi Es Batu Kristal (250 g)";
+        defaultCost = 158;
         break;
       case "plastik":
-        name = "Estimasi Kantong Plastik Cup";
-        defaultCost = 50;
+        name = "Plastik kresek";
+        defaultCost = 68;
         break;
       case "sachet":
         const mix = getProductMixInfo(selectedHppProduct?.name?.toLowerCase() || "");
@@ -10132,13 +10141,13 @@ export default function AdminDashboardPage() {
                         >
                           <option value="" disabled>-- Pilih Dropdown Standar --</option>
                           <option value="cup">🥤 Cup ({selectedHppProduct?.name?.toLowerCase()?.includes("reguler") ? "Reguler" : "22 oz Poci"})</option>
-                          <option value="gula">🍯 Gula Pasir Rose Brand</option>
-                          <option value="teh">🫖 Poci Jasmine Kantong</option>
+                          <option value="gula">🍯 Gula Cair (Syrup Gula)</option>
+                          <option value="teh">🫖 Biang Teh</option>
                           <option value="sedotan">🥤 Sedotan Poci Single Wrap</option>
                           <option value="seal">🏷️ Plastik Seal Kecil</option>
                           <option value="air">💧 Estimasi Air Galon</option>
                           <option value="es">🧊 Estimasi Es Batu Kristal</option>
-                          <option value="plastik">🛍️ Estimasi Kantong Plastik Cup</option>
+                          <option value="plastik">🛍️ Plastik kresek</option>
                           <option value="sachet">📦 Sachet / Poci Mix Perasa</option>
                           <option value="custom">✏️ Custom (Manual)</option>
                         </select>

@@ -24,10 +24,10 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "cup reguler": 600, // Rp 600 / pcs
   "cup jumbo": 800, // Rp 800 / pcs (Cup 22 oz Poci)
   "kantong teh": 6000, // Rp 6.000 / kantong jumbo (32 cup)
-  "gula cair": 14, // Rp 14 / ml (~Rp 697 / porsi 50ml)
-  "liquid tea premix": 3, // Rp 3 / ml (4 sachet Teh Jumbo @Rp 6.000 = Rp 24.000 / 8.000 ml)
-  "larutan premix jasmine": 3, // Rp 3 / ml
-  "larutan premix vanilla": 3, // Rp 3 / ml
+  "gula cair": 12.11, // Rp 12,11 / ml (syrup gula)
+  "liquid tea premix": 1.12, // Rp 1,12 / ml (biang teh)
+  "larutan premix jasmine": 1.12, // Rp 1,12 / ml
+  "larutan premix vanilla": 1.12, // Rp 1,12 / ml
   "teh jasmine jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
   "teh vanilla jumbo": 6000, // Rp 6.000 / sachet (untuk 2.000 ml biang teh)
 
@@ -98,7 +98,7 @@ const MATERIAL_COST_PER_UNIT: Record<string, number> = {
   "lemon honey syrup": 1200,
 };
 
-type HppItem = { product?: { cost_price?: number | null; recipes?: { quantity: number; raw_material?: { name?: string | null } | null }[] } | null };
+type HppItem = { product?: { cost_price?: number | null; hpp_breakdown?: string | null; recipes?: { quantity: number; raw_material?: { name?: string | null } | null }[] } | null };
 // HPP per cup dari Cost Price Master Produk / Resep BOM
 function itemUnitHPP(item: HppItem): number {
   if (item.product?.cost_price && item.product.cost_price > 0) return item.product.cost_price;
@@ -117,6 +117,7 @@ function itemUnitHPP(item: HppItem): number {
 
 export async function GET(req: Request) {
   try {
+
     const { searchParams } = new URL(req.url);
     const outletId = searchParams.get("outletId") || "all";
     const period = searchParams.get("period") || "30d"; // Default 30d seperti di referensi

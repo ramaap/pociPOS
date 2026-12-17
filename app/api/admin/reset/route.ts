@@ -170,20 +170,19 @@ export async function POST(req: Request) {
       for (const item of menuList) {
         if (!item.flavorMaterialId && item.priceReg) {
           const regBreakdown = [
-            { name: "Poci Jasmine Kantong (180ml)", cost: 170 },
-            { name: "Gula Pasir Rose Brand (40ml)", cost: 558 },
+            { name: "Biang Teh (180ml)", cost: 202 },
+            { name: "Gula Cair (40ml)", cost: 484 },
             { name: "Cup Es Teh Reguler Poci", cost: 600 },
             { name: "Sedotan Poci Single Wrap", cost: 93 },
-            { name: "Plastik Seal Kecil", cost: 200 },
-            { name: "Estimasi Air Galon", cost: 71 },
-            { name: "Estimasi Es Batu Kristal", cost: 250 },
-            { name: "Estimasi Kantong Plastik Cup", cost: 50 },
+            { name: "Plastik Seal Kecil", cost: 100 },
+            { name: "Estimasi Es Batu Kristal (250 g)", cost: 158 },
+            { name: "Plastik kresek", cost: 68 },
           ];
           const prodReg = await prisma.product.create({
             data: {
               name: `${item.name} (Reguler)`,
               price: item.priceReg,
-              cost_price: 1992,
+              cost_price: 1705,
               hpp_breakdown: JSON.stringify(regBreakdown),
               category: item.category,
               active_status: true,
@@ -199,14 +198,13 @@ export async function POST(req: Request) {
 
         const isOriginal = !item.flavorMaterialId;
         const jumBreakdown = [
-          { name: "Poci Jasmine Kantong Jumbo", cost: 188 },
-          { name: "Gula Pasir Rose Brand (1 kg)", cost: 697 },
+          { name: "Biang Teh (200ml)", cost: 224 },
+          { name: "Gula Cair (50ml)", cost: 606 },
           { name: "Cup Es Teh 22 oz Poci", cost: 800 },
           { name: "Sedotan Poci Single Wrap", cost: 93 },
-          { name: "Plastik Seal Kecil", cost: 200 },
-          { name: "Estimasi Air Galon (8 liter)", cost: 79 },
-          { name: "Estimasi Es Batu Kristal (250 g)", cost: 300 },
-          { name: "Estimasi Kantong Plastik Cup", cost: 50 },
+          { name: "Plastik Seal Kecil", cost: 100 },
+          { name: "Estimasi Es Batu Kristal (250 g)", cost: 158 },
+          { name: "Plastik kresek", cost: 68 },
         ];
         if (!isOriginal) {
           let mixName = "Poci Mix";
