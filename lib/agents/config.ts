@@ -15,7 +15,7 @@ export const AGENT_CONFIG = {
   CENTRAL_REORDER_POINTS: {
     "Cup Reguler": 300,
     "Cup Jumbo": 300,
-    Sedotan: 500,
+    Sedotan: 1, // pack (1 pack = 400-500 pcs)
     "Gula Cair": 5000,
     "Kantong Teh": 20,
     default: 50,

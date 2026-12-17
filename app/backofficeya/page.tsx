@@ -8167,7 +8167,7 @@ export default function AdminDashboardPage() {
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">1. Prediksi Kebutuhan Order (Basis 14 Hari Terakhir)</h3>
                   <p className="text-[11px] text-slate-500">
-                    Target buffer stok gudang: 14 hari pemakaian + batas aman (reorder threshold).
+                    Pemakaian/hari = total keluar Gudang Pusat ke kedai (restock) 14 hari terakhir ÷ 14. PERLU ORDER jika estimasi habis &lt; 10 hari atau stok di bawah batas khusus. Rekomendasi order = kebutuhan 14 hari − stok gudang.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
