@@ -9,6 +9,9 @@ import AdminTabNav from "./components/nav/AdminTabNav";
 import AdminSectionLayout from "./components/nav/AdminSectionLayout";
 import FinanceStatus, { PERIOD_LABEL } from "./components/finance/FinanceStatus";
 import RingkasanView from "./components/finance/ringkasan/RingkasanView";
+import RevenueTimelineChart from "./components/finance/ringkasan/RevenueTimelineChart";
+import SeasonalityChart from "./components/finance/ringkasan/SeasonalityChart";
+import ForecastAccuracyChart from "./components/finance/ringkasan/ForecastAccuracyChart";
 import OnlineChannelDashboard from "./components/finance/online/OnlineChannelDashboard";
 import OnlineView from "./components/online/OnlineView";
 import OutletRevenueTarget from "./components/outlets/OutletRevenueTarget";
@@ -3605,186 +3608,9 @@ export default function AdminDashboardPage() {
                       </button>
                     </div>
 
-                    {/* Interactive SVG Chart */}
-                    {(() => {
-                      const timeline = financeData?.timeline || [];
-                      const count = timeline.length;
-                      if (count === 0) {
-                        return (
-                          <div className="py-20 text-center text-slate-400 text-xs">
-                            Belum ada data timeline transaksi di rentang waktu ini
-                          </div>
-                        );
-                      }
-
-                      const maxVal =
-                        Math.max(
-                          ...timeline.map((t: any) =>
-                            Math.max(t.revenue || 0, t.target || 0, t.projection || 0)
-                          ),
-                          100000
-                        ) * 1.15;
-
-                      const svgW = 860;
-                      const svgH = 260;
-                      const padL = 72;
-                      const padR = 24;
-                      const padT = 24;
-                      const padB = 40;
-                      const plotW = svgW - padL - padR;
-                      const plotH = svgH - padT - padB;
-
-                      const getX = (i: number) => {
-                        if (count <= 1) return padL + plotW / 2;
-                        return padL + (i / (count - 1)) * plotW;
-                      };
-
-                      const getY = (val: number) => {
-                        const clamped = Math.max(0, val);
-                        return padT + plotH - (clamped / maxVal) * plotH;
-                      };
-
-                      const revCoords = timeline.map((t: any, i: number) => ({
-                        x: getX(i),
-                        y: getY(t.revenue),
-                        val: t.revenue,
-                        label: t.label,
-                        target: t.target,
-                        projection: t.projection,
-                      }));
-
-                      const revPathD =
-                        revCoords.length > 0 ? `M ${revCoords.map((c: any) => `${c.x} ${c.y}`).join(" L ")}` : "";
-                      const targetPathD =
-                        revCoords.length > 0
-                          ? `M ${revCoords.map((c: any) => `${c.x} ${getY(c.target)}`).join(" L ")}`
-                          : "";
-                      const projPathD =
-                        revCoords.length > 0
-                          ? `M ${revCoords.map((c: any) => `${c.x} ${getY(c.projection)}`).join(" L ")}`
-                          : "";
-
-                      // Shaded projection band (cone area)
-                      const projUpper = revCoords.map((c: any) => `${c.x},${getY(Math.round(c.projection * 1.12))}`);
-                      const projLower = [...revCoords]
-                        .reverse()
-                        .map((c: any) => `${c.x},${getY(Math.round(c.projection * 0.88))}`);
-                      const projPolygonPoints = [...projUpper, ...projLower].join(" ");
-
-                      // Y ticks
-                      const yTicks = [0, 0.33, 0.66, 1].map((p) => {
-                        const v = Math.round(maxVal * p);
-                        return { val: v, y: getY(v), label: formatRupiah(v) };
-                      });
-
-                      return (
-                        <div className="relative w-full overflow-x-auto pt-2">
-                          <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-auto min-w-[650px] overflow-visible">
-                            {/* Horizontal Grid lines */}
-                            {yTicks.map((t, idx) => (
-                              <g key={idx}>
-                                <line
-                                  x1={padL}
-                                  y1={t.y}
-                                  x2={svgW - padR}
-                                  y2={t.y}
-                                  stroke="#f1f5f9"
-                                  strokeDasharray="4 4"
-                                  strokeWidth="1"
-                                />
-                                <text
-                                  x={padL - 10}
-                                  y={t.y + 4}
-                                  textAnchor="end"
-                                  fontSize="10"
-                                  fill="#94a3b8"
-                                  fontFamily="monospace"
-                                >
-                                  {t.label}
-                                </text>
-                              </g>
-                            ))}
-
-                            {/* Shaded Projection Area Band */}
-                            <polygon points={projPolygonPoints} fill="#f97316" fillOpacity="0.10" />
-
-                            {/* Target Line (Green dashed) */}
-                            <path
-                              d={targetPathD}
-                              fill="none"
-                              stroke="#10b981"
-                              strokeWidth="2"
-                              strokeDasharray="5 4"
-                            />
-
-                            {/* Projection Line (Amber dotted) */}
-                            <path
-                              d={projPathD}
-                              fill="none"
-                              stroke="#f97316"
-                              strokeWidth="1.8"
-                              strokeDasharray="3 3"
-                            />
-
-                            {/* Actual Revenue Line (Deep Blue solid) */}
-                            <path d={revPathD} fill="none" stroke="#2563eb" strokeWidth="2.5" />
-
-                            {/* Data points markers on Actual Revenue */}
-                            {revCoords.map((c: any, i: number) => (
-                              <g key={i} className="group cursor-pointer">
-                                <circle
-                                  cx={c.x}
-                                  cy={c.y}
-                                  r="4"
-                                  fill="#2563eb"
-                                  stroke="#ffffff"
-                                  strokeWidth="2"
-                                  className="transition-transform duration-150 hover:scale-125"
-                                />
-                                <title>{`${c.label}: Penjualan ${formatRupiah(c.val)} | Target ${formatRupiah(
-                                  c.target
-                                )} | Proyeksi ${formatRupiah(c.projection)}`}</title>
-                              </g>
-                            ))}
-
-                            {/* X-axis date labels */}
-                            {revCoords
-                              .filter((_: any, i: number) =>
-                                count <= 7 ? true : i % Math.ceil(count / 7) === 0 || i === count - 1
-                              )
-                              .map((c: any, i: number) => (
-                                <text
-                                  key={i}
-                                  x={c.x}
-                                  y={svgH - 10}
-                                  textAnchor="middle"
-                                  fontSize="10"
-                                  fill="#64748b"
-                                  fontWeight="600"
-                                >
-                                  {c.label}
-                                </text>
-                              ))}
-                          </svg>
-
-                          {/* Chart Legend */}
-                          <div className="flex flex-wrap items-center justify-center gap-6 mt-4 pt-3 border-t border-slate-100 text-xs font-semibold text-slate-600">
-                            <div className="flex items-center gap-2">
-                              <span className="w-3.5 h-1 bg-blue-600 rounded"></span>
-                              <span>Omset Riil (Actual Revenue)</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-3.5 h-1 bg-emerald-500 rounded border-dashed border-t-2 border-emerald-500"></span>
-                              <span>Target Perusahaan</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-3.5 h-3 bg-amber-500/20 border border-amber-500/70 rounded-xs"></span>
-                              <span>Band Proyeksi Tren</span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    {financeChartSubTab === "timeline" && <RevenueTimelineChart timeline={financeData?.timeline || []} forecast={financeData?.forecast} />}
+                    {financeChartSubTab === "seasonality" && <SeasonalityChart forecast={financeData?.forecast} />}
+                    {financeChartSubTab === "accuracy" && <ForecastAccuracyChart forecast={financeData?.forecast} />}
                   </div>
 
                   {/* 2-Column Details: Best Selling Menu & Outlet Contribution */}

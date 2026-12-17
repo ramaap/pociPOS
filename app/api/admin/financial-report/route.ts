@@ -15,6 +15,7 @@ import { ACTIVE_TX } from "@/lib/sales/tx-filters";
 import { buildRingkasan } from "@/lib/finance/ringkasan";
 import { timelineWindow } from "@/lib/finance/period";
 import { aggregateOnline, onlineCostByDay } from "@/lib/online/report";
+import { buildForecast, type ForecastDTO } from "@/lib/finance/forecast";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -825,6 +826,51 @@ export async function GET(req: Request) {
       if (!categoryBreakdownMap[cat]) {
         categoryBreakdownMap[cat] = { label: cat, amount: 0, count: 0, color: "bg-slate-500", icon: "💸" };
       }
+    // 8b. Forecast omzet: riwayat sejak launch (tidak terikat periode), gagal = null, laporan tetap jalan
+    let forecast: (Omit<ForecastDTO, "accuracy" | "future"> & {
+      accuracy: ForecastDTO["accuracy"] & { days: (ForecastDTO["accuracy"]["days"][number] & { label: string })[] };
+      future: (ForecastDTO["future"][number] & { label: string })[];
+    }) | null = null;
+    try {
+      const fcTxs = await prisma.transaction.findMany({
+        where: {
+          ...ACTIVE_TX,
+          ...(outletId && outletId !== "all" ? { outlet_id: outletId } : {}),
+          created_at: { gte: LAUNCH_START_DATE, lte: now },
+        },
+        select: { created_at: true, total_amount: true },
+      });
+      const revByDate = new Map<string, number>();
+      for (const t of fcTxs) {
+        const ds = wibDateStr(new Date(t.created_at));
+        revByDate.set(ds, (revByDate.get(ds) || 0) + t.total_amount);
+      }
+      const shift = (ds: string, n: number) => new Date(Date.parse(`${ds}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+      const fcLabel = (ds: string) =>
+        new Date(`${ds}T12:00:00+07:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" });
+      const fcHistory: { date: string; revenue: number; isClosed: boolean }[] = [];
+      for (let ds = LAUNCH_START_STR; ds <= wibToday; ds = shift(ds, 1)) {
+        fcHistory.push({ date: ds, revenue: revByDate.get(ds) || 0, isClosed: targetForDay(ds) === 0 });
+      }
+      const fcFuture = Array.from({ length: 14 }, (_, i) => {
+        const ds = shift(wibToday, i + 1);
+        return { date: ds, isClosed: targetForDay(ds) === 0 };
+      });
+      const fc = buildForecast({
+        history: fcHistory,
+        future: fcFuture,
+        txs: fcTxs.map((t) => ({ createdAt: t.created_at, amount: t.total_amount })),
+        today: wibToday,
+      });
+      forecast = {
+        ...fc,
+        accuracy: { ...fc.accuracy, days: fc.accuracy.days.map((d) => ({ ...d, label: fcLabel(d.date) })) },
+        future: fc.future.map((f) => ({ ...f, label: fcLabel(f.date) })),
+      };
+    } catch (e) {
+      console.error("forecast", e);
+    }
+
       categoryBreakdownMap[cat].amount += exp.amount;
       categoryBreakdownMap[cat].count += 1;
     }
@@ -1014,6 +1060,7 @@ export async function GET(req: Request) {
         pasiva,
         totalPasiva: pasiva.totalPasiva,
         isBalanced: totalAktiva === pasiva.totalPasiva,
+      forecast,
       },
       expenses: expensesList,
       productSales,

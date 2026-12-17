@@ -3,8 +3,8 @@
 import React, { useId } from "react";
 import { formatRp, type RingkasanDaily } from "@/lib/finance/ringkasan";
 
-const SLOT = 40;
-const BAR = 26;
+const W = 400;
+const MAX_BAR = 26;
 const H = 130;
 
 function DailyRevenueChart({ daily }: { daily: RingkasanDaily[] }) {
@@ -12,6 +12,8 @@ function DailyRevenueChart({ daily }: { daily: RingkasanDaily[] }) {
   if (daily.length === 0) return <p className="text-xs text-slate-500">Belum ada data harian.</p>;
   const max = Math.max(1, ...daily.map((d) => Math.max(d.revenue, d.target)));
   const y = (v: number) => H - (v / max) * H;
+  const SLOT = W / daily.length;
+  const BAR = Math.min(MAX_BAR, SLOT * 0.65);
   const labelEvery = Math.ceil(daily.length / 10);
 
   return (
@@ -22,7 +24,7 @@ function DailyRevenueChart({ daily }: { daily: RingkasanDaily[] }) {
         <span className="flex items-center gap-1"><span className="w-3 border-t-2 border-dashed border-slate-700" />Target</span>
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-slate-200" />Tutup</span>
       </div>
-      <svg viewBox={`0 0 ${daily.length * SLOT} ${H + 22}`} className="w-full h-auto" role="img" aria-label="Grafik omzet harian dibanding target">
+      <svg viewBox={`0 0 ${W} ${H + 22}`} className="w-full h-auto" role="img" aria-label="Grafik omzet harian dibanding target">
         <defs>
           <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <line x1="0" y1="0" x2="0" y2="6" stroke="#94a3b8" strokeWidth="2" />
